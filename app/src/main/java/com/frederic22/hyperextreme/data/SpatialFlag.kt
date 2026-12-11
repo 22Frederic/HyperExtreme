@@ -102,7 +102,7 @@ object SpatialFlag {
         lockDepth: Boolean,
         crop: String = "",
     ) {
-        Thread {
+        HookWallpaperControl.publish {
             val script = "setprop $PROP_ACTIVE 0; " +
                 "sleep $RESTART_GAP_S; " +
                 "setprop $PROP_ACTIVE ${if (active) 1 else 0}; " +
@@ -117,7 +117,7 @@ object SpatialFlag {
                     "SpatialFlag: pushRestart 失败（${r?.output?.take(160) ?: "异常"}）",
                 )
             }
-        }.start()
+        }
     }
 
     /**
@@ -137,14 +137,15 @@ object SpatialFlag {
         lockDepth: Boolean,
         crop: String = "",
     ) {
-        Thread {
+        HookWallpaperControl.publish {
+            val stop = if (active) "" else HookWallpaperControl.stopCommand(HookWallpaperControl.Chain.SPATIAL)
             val r = runCatching {
                 RootShell.run(
                     "setprop $PROP_ACTIVE ${if (active) 1 else 0}; " +
                         "setprop $PROP_KEY ${key.orEmpty()}; " +
                         "setprop $PROP_SCOPE $scope; " +
                         "setprop $PROP_LOCKDEPTH ${if (lockDepth) 1 else 0}; " +
-                        "setprop $PROP_CROP ${crop.trim()}",
+                        "setprop $PROP_CROP ${crop.trim()}; $stop",
                 )
             }.getOrNull()
             if (r == null || !r.ok) {
@@ -153,6 +154,6 @@ object SpatialFlag {
                     "SpatialFlag: setprop 失败（${r?.output?.take(160) ?: "异常"}）",
                 )
             }
-        }.start()
+        }
     }
 }

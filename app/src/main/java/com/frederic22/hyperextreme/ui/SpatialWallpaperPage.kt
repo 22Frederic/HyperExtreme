@@ -1,7 +1,6 @@
 package com.frederic22.hyperextreme.ui
 
 import android.content.SharedPreferences
-import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -40,8 +39,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.frederic22.hyperextreme.data.MaskPrefs
 import com.frederic22.hyperextreme.data.WallpaperProc
-import com.frederic22.hyperextreme.hook.SpatialGlCore
 import com.frederic22.hyperextreme.data.SpatialControl
+import com.frederic22.hyperextreme.data.HomeCover
 import com.frederic22.hyperextreme.data.RunLog
 import com.frederic22.hyperextreme.spatial.SpatialCrop
 import com.frederic22.hyperextreme.spatial.SpatialDepth
@@ -249,6 +248,12 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                 scanned
             }
         }
+        val currentKey = prefs.spatialKey
+        if (mountMode == MaskPrefs.SPATIAL_MOUNT_LSPOSED && currentKey.isNotEmpty() &&
+            list.none { it.key == currentKey && it.hasLayers }
+        ) {
+            SpatialControl.disable(ctx, null)
+        }
         // 重扫后**尽量停在原来那张**（按 key 找），找不到才夹到合法范围。
         val keepKey = candidates.getOrNull(focused - 1)?.key
         candidates = list
@@ -266,7 +271,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
      * 开启空间壁纸 —— **真正的注入**。
      *
      * **关闭不再走这里**：统一交给 [SpatialControl.disable]（改 prefs → 推属性 → toast →
-     * 重启 miwallpaper），因为视差页的「功能冲突提醒」也要用同一套关闭动作。
+     * 定向撤层），因为视差页的「功能冲突提醒」也要用同一套关闭动作。
      *
      * 入口请走 [enableSpatial]（它先过一道「壁纸进程可注入」的闸门）。
      */
@@ -309,6 +314,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
             )
         }
         prefs.setSpatialAppliedCrop(key, cropStamp)
+        HomeCover.request(ctx, prefs.homeBgFollowApp)
         android.util.Log.i(
             "HyperExtreme",
             "SPATIAL_UI enable key=$key active=${prefs.spatialActive} scope=${prefs.spatialScope}",
@@ -543,29 +549,13 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
         //    与光栅壁纸页**同一套**（`CoverCarousel`），item 0 = 新建卡。
         //    点新建卡只做一件事：选一张图 → 直接生成一张新卡。
         Spacer(Modifier.height(BLOCK_GAP))
-        // 把 crop 换算成卡片的**归一化源矩形**（null = 整幅，不裁）。
-        //
-        // 卡片要反映「显示区域」：crop 的 uv 窗口 = 中心 ± (visibleHalf / zoom)，
-        // 而 `visibleHalf` 来自 `Geometry`（只吃比例，所以拿 aspect 造一对假尺寸即可）。
-        // 球面映射会让裁出的像素矩形比屏幕比例宽约 2.7%，卡片由 `ContentScale.Crop`
-        // 自然吸收，肉眼看不出来 —— 不需要在卡片上跑 AGSL。
-        fun srcOf(c: SpatialDepth.SpatialCandidate): RectF? {
-            val cr = c.crop
-            if (cr.cx == 0.5f && cr.cy == 0.5f && cr.zoom == 1f) return null
-            val lw = 1000
-            val lh = (1000f / c.aspect.coerceAtLeast(0.01f)).toInt().coerceAtLeast(1)
-            val g = SpatialGlCore.geometry(screen.width, screen.height, lw, lh)
-            val halfW = g.visibleHalfX / cr.zoom
-            val halfH = g.visibleHalfY / cr.zoom
-            return RectF(cr.cx - halfW, cr.cy - halfH, cr.cx + halfW, cr.cy + halfH)
-        }
         if (loaded) {
             CoverCarousel(
                 items = candidates.map {
                     CoverItem(
                         id = it.key,
                         cover = it.cover,
-                        src = srcOf(it),
+                        src = SpatialCrop.coverSource(it.crop, it.aspect, screen),
                         // 状态胶囊（2026-11-13 用户要求）：深度 + 层图齐不齐 = 缓存算没算过。
                         // 判据直接用 `hasLayers`（`layers/layer0.png` 在不在），**不看 `source`** ——
                         // 早期缓存的组没有原图副本，但深度是算好的，那种也该显示「已计算缓存」。
@@ -968,8 +958,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                 serviceRunning = SpatialServiceMode.isRunning(ctx)
             }
             // LSPosed 模式正在生效：**统一收口**到 SpatialControl.disable（2026-10-31 用户要求）——
-            // 比原来手写的那三行多两件事：清壁纸基准 `spatialWallpaperFp`、400ms 后
-            // `killall com.miui.miwallpaper` 复位残留层。`toastText = null` 是静默，
+            // 同步清生效状态和壁纸基准，由 SystemUI 撤下当前的模块层。`toastText = null` 是静默，
             // 避免和「已清除 N 项深度缓存」叠成两条排队播。
             // ⚠️ `activeKey` 先不动：现在置空会让中间那张卡在淡出前先冒出一个删除钮。
             if (activeKey.isNotEmpty()) {
