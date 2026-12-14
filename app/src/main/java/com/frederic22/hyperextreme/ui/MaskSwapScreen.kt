@@ -431,8 +431,9 @@ private fun MaskSwapShell(
 
                 // ===== 弹窗（必须留在 Scaffold 子树内：miuix 的 overlay 靠 MiuixPopupHost 消费）=====
                 // 顶栏右上角重启按钮的弹窗 —— 与二级页共用一份（`RestartDialog`）。
+                UpdateRestartDialog(state)
                 RestartDialog(
-                    show = askRestartAod,
+                    show = !UpdateRestart.occupied && askRestartAod,
                     onDismissRequest = { askRestartAod = false },
                     onConfirm = { state.restartTargets(it) },
                 )
@@ -440,7 +441,7 @@ private fun MaskSwapShell(
                 // 更新相关三个弹窗 —— 与其它弹窗一样**常驻组合树、用 show 控制**
                 //（条件包裹会让 miuix 的退出动画播不出来）。
                 UpdateFoundDialog(
-                    show = state.updateFound != null,
+                    show = !UpdateRestart.occupied && state.updateFound != null,
                     versionName = state.updateFound?.versionName.orEmpty(),
                     versionCode = state.updateFound?.versionCode ?: 0,
                     onDismissRequest = { state.updateFound = null },
@@ -451,11 +452,11 @@ private fun MaskSwapShell(
                     },
                 )
                 UpdateFailedDialog(
-                    show = state.updateFailed,
+                    show = !UpdateRestart.occupied && state.updateFailed,
                     onDismissRequest = { state.updateFailed = false },
                 )
                 PlatformDialog(
-                    show = state.showReleaseDialog,
+                    show = !UpdateRestart.occupied && state.showReleaseDialog,
                     onDismissRequest = { state.showReleaseDialog = false },
                     onPick = { url ->
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -474,37 +475,13 @@ private fun MaskSwapShell(
                     // 2026-11-05：两处「空间壁纸」补上「与光栅壁纸」—— 光栅壁纸同样有免 Root 的服务模式。
                     }) + "，如果需要在无Root下使用空间壁纸与光栅壁纸，请点击忽略，并在空间壁纸与光栅壁纸的挂载模式中选择" +
                         "“系统壁纸服务（免Root）”。",
-                    show = activationAlert,
+                    show = !UpdateRestart.occupied && activationAlert,
                     onDismissRequest = { activationAlert = false },
                 ) {
                     val dismissState = LocalDismissState.current
-                    // 整行点击的统一振动（2026-11-18）：Checkbox 自己由 miuix 内部振，文字区域补上。
-                    val haptic = rememberClickHaptic()
                     Column(modifier = Modifier.fillMaxWidth()) {
                         // 「以后不再弹出该弹窗」：默认不勾；**勾了并点下面的按钮才写入**。
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    haptic()
-                                    activationNoMore = !activationNoMore
-                                }
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "以后不再弹出该弹窗",
-                                style = MiuixTheme.textStyles.main,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Checkbox(
-                                state = ToggleableState(activationNoMore),
-                                onClick = { activationNoMore = !activationNoMore },
-                                // 玻璃弹窗专用配色（与 Normal 按钮同源），见 appCheckboxColors。
-                                colors = appCheckboxColors(),
-                            )
-                        }
+                        NoMoreDialogRow(activationNoMore) { activationNoMore = !activationNoMore }
                         Spacer(Modifier.height(16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1338,10 +1315,12 @@ internal fun RowScope.TextButtonLike(
     text: String,
     primary: Boolean = false,
     danger: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val haptic = rememberClickHaptic()
     GlassDialogButton(
+        enabled = enabled,
         onClick = {
             haptic()
             onClick()
@@ -1354,5 +1333,64 @@ internal fun RowScope.TextButtonLike(
         },
     ) {
         Text(text = text, style = MiuixTheme.textStyles.button)
+    }
+}
+
+@Composable
+private fun NoMoreDialogRow(checked: Boolean, toggle: () -> Unit) {
+    val haptic = rememberClickHaptic()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable {
+                haptic()
+                toggle()
+            }
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "以后不再弹出该弹窗",
+            style = MiuixTheme.textStyles.main,
+            modifier = Modifier.weight(1f),
+        )
+        Checkbox(
+            state = ToggleableState(checked),
+            onClick = { toggle() },
+            // 玻璃弹窗专用配色（与 Normal 按钮同源），见 appCheckboxColors。
+            colors = appCheckboxColors(),
+        )
+    }
+}
+
+@Composable
+internal fun UpdateRestartDialog(state: MaskUiState) {
+    var noMore by remember { mutableStateOf(false) }
+    AppGlassDialog(
+        title = "检测到HyperExtreme更新",
+        summary = "建议重启全部作用域以确保模块的正常运行。即使选择了“以后不再弹出该弹窗”，也可以在模块设置中恢复该弹窗。",
+        show = UpdateRestart.asking,
+        onDismissRequest = { UpdateRestart.ignore() },
+    ) {
+        val dismiss = LocalDismissState.current
+        Column(Modifier.fillMaxWidth()) {
+            NoMoreDialogRow(noMore) { noMore = !noMore }
+            Spacer(Modifier.height(16.dp))
+            Row(Modifier.fillMaxWidth()) {
+                TextButtonLike(text = "忽略") {
+                    if (noMore) state.applyUpdateRestartMode(1)
+                    UpdateRestart.ignore()
+                    dismiss?.invoke()
+                }
+                Spacer(Modifier.width(20.dp))
+                TextButtonLike(text = "确认全部重启", danger = !noMore, enabled = !noMore) {
+                    if (!noMore) {
+                        UpdateRestart.confirm(state.context)
+                        dismiss?.invoke()
+                    }
+                }
+            }
+        }
     }
 }

@@ -133,6 +133,7 @@ internal class HomeBgCropActivity : ComponentActivity() {
         fun aliveSelection(data: Intent?): AliveSelection? {
             val source = data?.getStringExtra(EXTRA_ALIVE_SOURCE) ?: return null
             val slot = when (data.getStringExtra(EXTRA_ALIVE_SLOT)) {
+                AliveStore.Slot.AOD.name -> AliveStore.Slot.AOD
                 AliveStore.Slot.LOCK.name -> AliveStore.Slot.LOCK
                 AliveStore.Slot.DESKTOP.name -> AliveStore.Slot.DESKTOP
                 else -> return null
@@ -200,6 +201,7 @@ private fun HomeBgCropScreen(
     // 进入时的那一份 —— 只用来判断「动过没有」（小米 `BaseTemplateView.onCancel` 的 `isEdited()`）。
     var cropAtEntry by remember { mutableStateOf(alive?.crop ?: SpatialCrop.DEFAULT) }
     var showDiscard by remember { mutableStateOf(false) }
+    val paper = alive?.slot == AliveStore.Slot.AOD
     val desktop = alive?.slot == AliveStore.Slot.DESKTOP
     val blurAtEntry = alive?.desktopBlur == true
     var blurEnabled by remember { mutableStateOf(blurAtEntry) }
@@ -273,7 +275,9 @@ private fun HomeBgCropScreen(
     }
 
     // 返回：动过就弹「放弃更改？」，否则直接退出（小米 `BaseTemplateView.onCancel` 的同一条逻辑）。
+    val doubleTap = remember { CropDoubleTap() }
     val handleBack: () -> Unit = {
+        doubleTap.cancel()
         if (edited) showDiscard = true else onClose()
     }
     // 系统返回键也走这条（左上角返回钮在骨架里，走 `onBack`）。
@@ -300,7 +304,10 @@ private fun HomeBgCropScreen(
         title = "显示区域",
         onBack = handleBack,
         screen = aliveScreen,
+        cardAspect = if (paper) AliveCrop.PAPER_ASPECT else null,
+        cornerRatio = if (paper) AliveCrop.PAPER_RADIUS else null,
         onConfirm = {
+            doubleTap.cancel()
             if (alive != null) {
                 if (bitmap != null) onAliveConfirm(crop, blurEnabled)
             } else scope.launch {
@@ -319,6 +326,7 @@ private fun HomeBgCropScreen(
             Button(
                 onClick = {
                     haptic()
+                    doubleTap.cancel()
                     crop = SpatialCrop.DEFAULT
                     blurEnabled = false
                 },
@@ -375,11 +383,21 @@ private fun HomeBgCropScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(doubleTap.modifier(bmp, { crop }) { start, box, dx, dy, zoom ->
+                        val image = bmp ?: return@modifier
+                        val w = box.width.toFloat()
+                        val h = box.height.toFloat()
+                        val pw = image.width.toFloat()
+                        val ph = image.height.toFloat()
+                        val base = max(w / pw, h / ph)
+                        crop = AliveCrop.clamp(start.zoomAt(zoom, dx, dy, pw * base, ph * base), pw, ph, w, h)
+                    })
                     .pointerInput(bmp) {
                         if (bmp == null) return@pointerInput
                         val pw = bmp.width.toFloat()
                         val ph = bmp.height.toFloat()
                         detectTransformGestures { centroid, pan, zoomChange, _ ->
+                            doubleTap.cancel()
                             val w = size.width.toFloat()
                             val h = size.height.toFloat()
                             if (w <= 0f || h <= 0f) return@detectTransformGestures

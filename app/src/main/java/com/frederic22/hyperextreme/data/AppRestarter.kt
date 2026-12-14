@@ -10,14 +10,6 @@ const val AodPackageName = "com.miui.aod"
 const val SystemUiPackageName = "com.android.systemui"
 
 /**
- * 系统桌面 —— 模块**不再往这个进程装载任何东西**（2026-11-15 起：原先的
- * 「多任务隐藏状态栏」整条链已删除，桌面 scope 与 native 桥一并撤掉）。
- *
- * 它出现在重启列表里 = "重启桌面进程本身"（多任务状态 / 桌面上出怪状时的恢复手段）。
- */
-const val MiuiHomePackageName = "com.miui.home"
-
-/**
  * 系统壁纸（miwallpaper）—— 壁纸层与视差主体/背景的**实际渲染进程**。
  *
  * 我们的视差两层是挂在壁纸 leash（`WallpaperWindowToken`）下的子 SurfaceControl，
@@ -55,7 +47,6 @@ data class RestartTarget(val label: String, val packageName: String)
 val RestartTargets = listOf(
     RestartTarget("息屏与锁屏编辑", AodPackageName),
     RestartTarget("系统界面", SystemUiPackageName),
-    RestartTarget("系统桌面", MiuiHomePackageName),
     RestartTarget("壁纸", MiuiWallpaperPackageName),
     RestartTarget("小米澎湃 AI 引擎", AicrPackageName),
     // 「LOGO 调整」的两个目标（2026-12-02）。必须能重启 —— 第一次开开关时 hook 才装得进去，
@@ -79,6 +70,46 @@ val RestartTargets = listOf(
  * **"未在运行"也算失败**（用户指定）：重启这个动作没真正发生，就不该报成功。
  */
 object AppRestarter {
+
+    /** 仅升级流程允许跳过未运行的包。检查子进程，避免漏掉设置和 AI 引擎。 */
+    private fun runningPids(target: String): Set<String>? {
+        val ps = RootShell.run("ps -A -o PID,NAME")
+        if (!ps.ok) return null
+        val rows = ps.output.lineSequence().map { it.trim().split(Regex("\\s+"), limit = 2) }
+            .filter { it.size == 2 && it[0].toIntOrNull() != null }.toList()
+        if (rows.isEmpty()) return null
+        // 与实际重启范围一致，SystemUI 的其他独立服务不属于主进程。
+        val wholePackage = target == SettingsPackageName || target == UpdaterPackageName ||
+            target == AicrPackageName
+        return rows.filter { (_, name) ->
+            name == target || (wholePackage && name.startsWith("$target:")) ||
+                (target == AodPackageName && name == "$target:keyguardeditor")
+        }.mapTo(mutableSetOf()) { it[0] }
+    }
+
+    /** null 表示没有旧进程需要处理。仅在 IO 线程调用。 */
+    suspend fun restartForUpdate(target: RestartTarget): Result? {
+        val name = target.packageName
+        val before = runningPids(name) ?: return Result(false, "无法读取进程列表")
+        if (before.isEmpty()) return null
+        val result = restartWithRoot(name)
+        if (!result.ok && result.reason != "未在运行") return result
+        if (name == MiuiWallpaperPackageName && result.ok) {
+            WallpaperProc.noteKill()
+            if (!WallpaperProc.awaitReady()) return Result(false, "壁纸进程未恢复")
+        }
+        // SystemUI 恢复后再发系统 Toast。其它非驻留应用由系统按需拉起。
+        val attempts = if (name == SystemUiPackageName) 16 else 3
+        repeat(attempts) {
+            val now = runningPids(name) ?: return Result(false, "无法读取进程列表")
+            if (now.none { it in before } && (name != SystemUiPackageName || now.isNotEmpty())) {
+                if (name == SystemUiPackageName) kotlinx.coroutines.delay(600)
+                return if (result.ok) result else null
+            }
+            kotlinx.coroutines.delay(250)
+        }
+        return Result(false, "旧进程未退出或新进程未就绪")
+    }
 
     /**
      * 一次重启的结果。

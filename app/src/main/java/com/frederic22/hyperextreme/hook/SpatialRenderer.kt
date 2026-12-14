@@ -1424,7 +1424,7 @@ internal object SpatialRenderer {
         h.post {
             if (!wallpaperLayers.isLatest(request)) return@post
             stopInternal("重启")
-            if (!wallpaperLayers.begin(request)) return@post
+            if (!wallpaperLayers.begin(request, key)) return@post
             runCatching { startInternal(app, key, scope) }
                 .onFailure {
                     HookRuntime.log("SPATIAL 启动异常：${it.javaClass.simpleName}: ${it.message}")

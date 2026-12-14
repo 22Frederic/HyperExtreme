@@ -466,6 +466,7 @@ internal fun PickCard(
 internal fun RemoveBadge(
     diameter: Dp,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
@@ -473,7 +474,7 @@ internal fun RemoveBadge(
             .size(diameter)
             .clip(CircleShape)
             .background(MiuixTheme.colorScheme.error)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(diameter)) {

@@ -174,16 +174,21 @@ internal object AlivePreview {
     ): Bitmap? = runCatching {
         val sequence = AliveMaskFrames.Sequence.forStyle(style)
         val motion = sequence.motion
-        val raw = AliveCrop.preview(src, crop, screen, outW)
+        val paper = style == AliveStore.STYLE_LIUGUANG
+        val raw = if (paper) src else AliveCrop.preview(src, crop, screen, outW)
+        val paperUv = FloatArray(4)
+        if (paper) AliveCrop.paperTransform(crop, raw.width, raw.height, paperUv)
         val base = if (motion != null) {
             val radius = motion.blurAod * outW / screen.width * PREVIEW_BLUR_SCALE / 2f
             AliveDesktopBlur.boxBlur(raw, radius.roundToInt().coerceAtLeast(1))
         } else raw
         if (raw !== base && raw !== src) raw.recycle()
-        val outH = base.height
-        val source = IntArray(outW * outH)
+        val sourceW = base.width
+        val sourceH = base.height
+        val outH = if (paper) (outW * screen.height.toFloat() / screen.width).roundToInt() else sourceH
+        val source = IntArray(sourceW * sourceH)
         try {
-            base.getPixels(source, 0, outW, 0, 0, outW, outH)
+            base.getPixels(source, 0, sourceW, 0, 0, sourceW, sourceH)
         } finally {
             if (base !== src) base.recycle()
         }
@@ -195,7 +200,7 @@ internal object AlivePreview {
         val cs = cos(radians).toFloat()
         val sn = sin(radians).toFloat()
         val aspect = screen.height.toFloat() / screen.width
-        val out = IntArray(source.size) { 0xFF000000.toInt() }
+        val out = IntArray(outW * outH) { 0xFF000000.toInt() }
         for (y in 0 until outH) {
             val dy = y + 0.5f - centerY
             if (kotlin.math.abs(dy) > side) continue
@@ -207,9 +212,10 @@ internal object AlivePreview {
                 val m = sampleRgb(mask, maskSize, maskSize, u, v)
                 if (m == 0) continue
                 val content = if (motion != null) AliveMaskMotion.CONTENT else 1f
-                val face = photoRgb(source, outW, outH, aspect,
-                    .5f + (u - .5f) / content, .5f + (v - .5f) / content)
-                val back = photoRgb(source, outW, outH, aspect, u - rearOff[0], v - rearOff[1])
+                val face = if (paper) paperRgb(source, sourceW, sourceH, paperUv, u, v) else
+                    photoRgb(source, outW, sourceH, aspect,
+                        .5f + (u - .5f) / content, .5f + (v - .5f) / content)
+                val back = if (paper) paperRgb(source, sourceW, sourceH, paperUv, u - rearOff[0], v - rearOff[1]) else 0
                 val rearAlpha = (m shr 16 and 255) / 255f
                 val faceAlpha = (m shr 8 and 255) / 255f
                 val borderAlpha = (m and 255) / 255f
@@ -225,6 +231,9 @@ internal object AlivePreview {
         }
         Bitmap.createBitmap(out, outW, outH, Bitmap.Config.ARGB_8888)
     }.getOrNull()
+
+    private fun paperRgb(src: IntArray, w: Int, h: Int, uv: FloatArray, u: Float, v: Float): Int =
+        sampleRgb(src, w, h, uv[0] + (u - .5f) * uv[2], uv[1] + (v - AliveCrop.PAPER_CENTER_Y) * uv[3])
 
     private fun photoRgb(src: IntArray, w: Int, h: Int, aspect: Float, u: Float, v: Float): Int =
         sampleRgb(src, w, h, (0.5f + (u - 0.5f) * aspect).coerceIn(0.002f, 0.998f),

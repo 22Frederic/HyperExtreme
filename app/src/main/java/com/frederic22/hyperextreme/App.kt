@@ -139,7 +139,7 @@ class App : Application() {
             }
             val aliveId = prefs.aliveActiveId
             val aliveItem = aliveId.takeIf { it.isNotEmpty() }
-                ?.let { com.frederic22.hyperextreme.data.AliveStore.load(File(filesDir, "alive/$it")) }
+                ?.let { com.frederic22.hyperextreme.data.AliveStore.load(this, File(filesDir, "alive/$it")) }
             AliveFlag.push(
                 aliveId.isNotEmpty(),
                 aliveId.takeIf { it.isNotEmpty() },

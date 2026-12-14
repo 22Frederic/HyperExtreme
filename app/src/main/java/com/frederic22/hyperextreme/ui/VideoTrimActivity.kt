@@ -215,6 +215,7 @@ private fun VideoTrimScreen(
     var playerH by remember { mutableIntStateOf(0) }
     // 画幅：cx/cy 是裁剪窗口在视频里的中心（uv），zoom 是相对 cover 的额外放大
     var crop by remember { mutableStateOf(SpatialCrop.Crop()) }
+    val doubleTap = remember { CropDoubleTap() }
 
     val thumbs = remember(uri) { VideoThumbs(ctx, uri) }
     val player = remember { MediaPlayer() }
@@ -425,9 +426,10 @@ private fun VideoTrimScreen(
 
     PreviewCardScaffold(
         title = "选择片段",
-        onBack = onCancel,
+        onBack = { doubleTap.cancel(); onCancel() },
         onConfirm = {
             if (trimOut - trimIn >= MIN_VIDEO_MS) {
+                doubleTap.cancel()
                 onDone(trimIn, trimOut, crop, videoW, videoH)
             }
         },
@@ -555,24 +557,46 @@ private fun VideoTrimScreen(
                 }
             }
 
-            // ── 手势层：单指平移 / 双指缩放；**按下暂停、松手不续播** ──
+            // ── 手势层：单指平移 / 双指缩放 / 双击缩放；**按下暂停、松手不续播** ──
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(doubleTap.modifier(
+                        if (baseW > 0f && baseH > 0f) Triple(baseW, baseH, boxSize) else null,
+                        { crop },
+                    ) { start, _, dx, dy, zoom ->
+                        crop = SpatialCrop.clampWith(
+                            start.zoomAt(zoom, dx, dy, baseW, baseH),
+                            half.first, half.second, 0f, 0f,
+                        )
+                    })
                     .pointerInput(baseW, baseH, boxSize, half) {
                         if (baseW <= 0f || baseH <= 0f) return@pointerInput
                         val boxW = boxSize.width.toFloat()
                         val boxH = boxSize.height.toFloat()
                         if (boxW <= 0f || boxH <= 0f) return@pointerInput
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var transforming = false
                             // 画面静止时微调才看得准；松手不自动续播
                             runCatching { player.pause() }
                             playing = false
                             do {
                                 val event = awaitPointerEvent()
+                                // 首次按下的轻微抖动留给双击识别，拖动或第二指按下即接管。
+                                val firstPan = !transforming && event.changes.size == 1
+                                if (!transforming) {
+                                    val change = event.changes.first()
+                                    if (event.changes.size == 1 &&
+                                        (change.position - down.position).getDistance() < viewConfiguration.touchSlop
+                                    ) continue
+                                    transforming = true
+                                    doubleTap.cancel()
+                                    event.changes.forEach { it.consume() }
+                                }
                                 val zoom = event.calculateZoom()
-                                val pan = event.calculatePan()
+                                val pan = if (firstPan) event.changes.first().position - down.position
+                                    else event.calculatePan()
                                 val centroid = event.calculateCentroid(useCurrent = false)
                                 val centroidOk = !centroid.x.isNaN() && !centroid.y.isNaN()
                                 if ((zoom != 1f || pan != Offset.Zero) && centroidOk) {

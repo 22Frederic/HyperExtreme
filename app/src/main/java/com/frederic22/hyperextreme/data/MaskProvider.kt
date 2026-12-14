@@ -152,11 +152,9 @@ class MaskProvider : ContentProvider() {
                 }
                 "depth" -> o?.optString("lockSubject").orEmpty()
                     .ifEmpty { o?.optString("lockMask").orEmpty() }
-                // aod = 用户自选的 AOD 图（2026-11-09）。**「AOD 与锁屏一致」开着时返回空**：
-                // 渲染器读到 null 就不加载、零额外显存，直接用锁屏图（= 一致语义）。
-                // 空串过不了下面的白名单正则 ⇒ 直接 404，正好是我们要的「没有」。
+                // 留光只共享源文件，AOD 自行取景；其它样式不请求此槽。
                 "aod" -> if (o?.optBoolean("aodFollowLock", true) == true) {
-                    ""
+                    o.optString("lock")
                 } else {
                     o?.optString("aodSrc").orEmpty()
                 }
@@ -482,6 +480,7 @@ class MaskProvider : ContentProvider() {
                 val dir = java.io.File(AliveStore.root(appContext), id)
                 val meta = runCatching { org.json.JSONObject(java.io.File(dir, "meta.json").readText()) }
                     .getOrNull() ?: return@apply
+                putFloatArray("aodCrop", AliveCrop.encode(AliveStore.readAodCrop(appContext, dir, meta)))
                 putFloatArray("lockCrop", AliveCrop.encode(AliveCrop.read(meta, "lockCrop")))
                 putFloatArray("desktopCrop", AliveCrop.encode(AliveStore.readDesktopCrop(meta)))
                 putBoolean("followLock", meta.optBoolean("followLock", false))
@@ -516,6 +515,19 @@ class MaskProvider : ContentProvider() {
                     HookWallpaperControl.checkDesktopWallpaper(appContext, chain, wallpaperId, generation)
                 }
                 Bundle.EMPTY
+            }
+
+            METHOD_LAYER_GENERATION, METHOD_LAYER_RECOVER -> {
+                if (android.os.Binder.getCallingUid() != android.os.Process.SYSTEM_UID ||
+                    callingPackage != SystemUiPackageName || extras == null
+                ) return Bundle.EMPTY
+                if (method == METHOD_LAYER_GENERATION) {
+                    Bundle().apply {
+                        putLong("generation", WallpaperRecovery.generation(prefs, arg, extras.getString("key")))
+                    }
+                } else {
+                    Bundle().apply { putString("result", WallpaperRecovery.recover(appContext, prefs, extras)) }
+                }
             }
 
             // 父层已换代，只回收那一轮模块状态。
@@ -662,6 +674,8 @@ class MaskProvider : ContentProvider() {
          * `debug.hyperextreme.wp_pid`，一变就调这里）。arg = 新 pid，只用于日志。
          */
         const val METHOD_WALLPAPER_RESTART = "wallpaper_restart"
+        const val METHOD_LAYER_GENERATION = "layer_generation"
+        const val METHOD_LAYER_RECOVER = "layer_recover"
         const val METHOD_DESKTOP_WALLPAPER_CHECK = "desktop_wallpaper_check"
 
         /** [METHOD_PARALLAX_AUTO_OFF] 回执 bundle 里的指令号键（与广播 extra 同名，hook 拿到后发广播用）。 */

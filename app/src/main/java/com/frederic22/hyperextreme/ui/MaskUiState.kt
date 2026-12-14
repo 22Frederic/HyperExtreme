@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.frederic22.hyperextreme.data.AliveControl
 import com.frederic22.hyperextreme.data.AppRestarter
 import com.frederic22.hyperextreme.data.ActivationState
 import com.frederic22.hyperextreme.data.AodEffectFlag
@@ -24,12 +23,10 @@ import com.frederic22.hyperextreme.data.MaskRole
 import com.frederic22.hyperextreme.data.MaskStore
 import com.frederic22.hyperextreme.data.ParallaxCoverFlag
 import com.frederic22.hyperextreme.data.ParallaxFeed
-import com.frederic22.hyperextreme.data.RasterControl
 import com.frederic22.hyperextreme.data.RestartTargets
 import com.frederic22.hyperextreme.data.RootReplacer
 import com.frederic22.hyperextreme.data.RootShell
 import com.frederic22.hyperextreme.data.RunLog
-import com.frederic22.hyperextreme.data.SpatialControl
 import com.frederic22.hyperextreme.data.SystemUiPackageName
 import com.frederic22.hyperextreme.data.UpdateChecker
 import com.frederic22.hyperextreme.data.WallpaperVersion
@@ -427,6 +424,7 @@ class MaskUiState(
             keepHomeDark = prefs.keepHomeDark
             homeBgFollowApp = prefs.homeBgFollowApp
             homeBgCustom = prefs.homeBgCustom
+            updateRestartMode = prefs.updateRestartMode
             imagePickMode = prefs.imagePickMode
             videoPreviewMuted = prefs.videoPreviewMuted
             autoUpdateCheck = prefs.autoUpdateCheck
@@ -452,7 +450,7 @@ class MaskUiState(
         }
         // **模块更新后停用正在生效的壁纸**（2026-11-23）：必须排在 refreshLocal 之前 ——
         // 它可能清掉 active，后面 refreshLocal 才能把界面同步成「未应用」。
-        resetWallpapersIfUpdated()
+        UpdateRestart.onEntry(context, prefs)
         refreshLocal()
         scope.launch { reloadPreviews() }
         // 每天（北京时间）首次回前台补一次自动检测 —— 只挂 `LaunchedEffect` 的话，
@@ -460,40 +458,12 @@ class MaskUiState(
         autoCheckUpdateOnce()
     }
 
-    /**
-     * 模块更新后停用正在生效的壁纸（2026-11-23，用户要求）。
-     *
-     * ## 为什么在 App 启动时做，而不是 `MY_PACKAGE_REPLACED` 静态广播
-     *
-     * 实测（2026-11-23）：HyperOS 4 上 App 进程不存在时，那个静态 receiver **不会被执行** ——
-     * 广播确实发了（`dumpsys activity broadcasts` 有记录，还带了 20s 临时白名单），
-     * 但 `onReceive` 没跑、run_log 无记录。用户定：更新完总会打开 App，所以改在启动路径检测，
-     * 那套广播已整个砍掉（含 manifest receiver）。
-     *
-     * ## 判据
-     *
-     * `PackageManager.longVersionCode` 与 [MaskPrefs.lastInstalledCode] 不同就触发；
-     * **0（从未记录）也触发一次** —— 全新安装没有 active 壁纸，`*Control.disable` 内部会早退，
-     * 不会误弹 toast；降级安装同样满足 `!=`。
-     *
-     * 三条链按固定顺序，互斥前提下最多一条真的停用 + 弹一条文案。
-     */
-    fun resetWallpapersIfUpdated() {
-        val code = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
-        }.getOrNull() ?: return
-        if (prefs.lastInstalledCode == code) return
-        // 先写：失败也不会每次启动都重来（与自动检测的「先写日期」同款取舍）。
-        prefs.setLastInstalledCode(code)
-        AliveControl.disable(
-            context,
-            "检测到HyperExtreme更新，Alive壁纸已自动关闭",
-        )
-        RasterControl.disable(context, "检测到HyperExtreme更新，光栅壁纸已自动关闭")
-        SpatialControl.disable(
-            context,
-            "检测到HyperExtreme更新，空间壁纸已自动关闭",
-        )
+    var updateRestartMode by mutableIntStateOf(prefs.updateRestartMode)
+        private set
+
+    fun applyUpdateRestartMode(mode: Int) {
+        prefs.updateRestartMode = mode
+        updateRestartMode = mode
     }
 
     /**
@@ -1259,6 +1229,7 @@ class MaskUiState(
      * 「部分重启完成」，再单独一条列出每个失败项「xx重启失败，原因xx」；全失败则只报失败项。
      */
     fun restartTargets(packages: List<String>) {
+        if (UpdateRestart.running) return
         if (packages.isEmpty()) {
             toast("请先选择要重启的应用")
             return

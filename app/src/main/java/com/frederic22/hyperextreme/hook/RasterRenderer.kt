@@ -175,7 +175,7 @@ internal object RasterRenderer {
             if (!wallpaperLayers.isLatest(request)) return@post
             if (runningKey == key && runningScope == scope) return@post
             if (runningKey != null) stopInternal("重建")
-            if (!wallpaperLayers.begin(request)) return@post
+            if (!wallpaperLayers.begin(request, key)) return@post
             runCatching { startInternal(app, key, scope) }
                 .onFailure {
                     HookRuntime.log("RASTER 启动失败：${it.javaClass.simpleName}: ${it.message}")

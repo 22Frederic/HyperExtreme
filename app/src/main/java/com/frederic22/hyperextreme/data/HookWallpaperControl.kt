@@ -48,25 +48,25 @@ internal object HookWallpaperControl {
     }
 
     @Synchronized
-    fun disable(ctx: Context, chain: Chain, toastText: String?, expectedGeneration: Long? = null) {
+    fun disable(ctx: Context, chain: Chain, toastText: String?, expectedGeneration: Long? = null): Boolean {
         val app = ctx.applicationContext ?: ctx
         val prefs = MaskPrefs(app)
-        if (expectedGeneration != null && expectedGeneration != prefs.hookWallpaperGeneration(chain)) return
+        if (expectedGeneration != null && expectedGeneration != prefs.hookWallpaperGeneration(chain)) return false
         when (chain) {
             Chain.SPATIAL -> {
-                if (!prefs.spatialActive) return
+                if (!prefs.spatialActive) return false
                 prefs.setSpatialActive(null)
                 prefs.setSpatialWallpaperFp("")
                 SpatialFlag.push(false, null, prefs.spatialScope, prefs.spatialLockDepth)
             }
             Chain.RASTER -> {
-                if (prefs.rasterActiveId.isEmpty()) return
+                if (prefs.rasterActiveId.isEmpty()) return false
                 prefs.setRasterActiveId(null)
                 prefs.setRasterWallpaperFp("")
                 RasterFlag.push(false, null, prefs.rasterScope)
             }
             Chain.ALIVE -> {
-                if (prefs.aliveActiveId.isEmpty()) return
+                if (prefs.aliveActiveId.isEmpty()) return false
                 prefs.setAliveActiveId(null)
                 prefs.setAliveWallpaperFp("")
                 AliveFlag.push(false, null)
@@ -77,6 +77,13 @@ internal object HookWallpaperControl {
                 Toast.makeText(app, toastText, Toast.LENGTH_LONG).show()
             }
         }
+        return true
+    }
+
+    /** 排在三条关闭指令后面，避免重启先于 setprop。 */
+    suspend fun awaitPublished() {
+        val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+        publish { done.complete(Unit) }
+        done.await()
     }
 }
-

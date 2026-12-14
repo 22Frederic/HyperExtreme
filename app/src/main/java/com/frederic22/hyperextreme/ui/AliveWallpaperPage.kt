@@ -87,6 +87,12 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
     val scope = rememberCoroutineScope()
     val haptic = rememberClickHaptic()
 
+    fun openAodSettings() {
+        if (!AodState.openSettings(ctx)) {
+            Toast.makeText(ctx, "无法打开系统息屏设置，请手动前往", Toast.LENGTH_LONG).show()
+        }
+    }
+
     var items by remember { mutableStateOf<List<AliveItem>>(emptyList()) }
     var reload by remember { mutableIntStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
@@ -483,6 +489,28 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             )
         }
 
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(top = 12.dp),
+            insideMargin = PaddingValues(0.dp),
+        ) {
+            BasicComponent(
+                title = "打开系统息屏设置页",
+                summary = null,
+                titleColor = BasicComponentColors(
+                    color = MiuixTheme.colorScheme.primary,
+                    disabledColor = MiuixTheme.colorScheme.disabledOnSurface,
+                ),
+                endActions = { LinkArrow() },
+                onClick = {
+                    haptic()
+                    openAodSettings()
+                },
+            )
+        }
+
         // 「清除所有Alive壁纸组合」独立成一张卡 + 语义红 + 无箭头（照光栅 / 空间）
         Card(
             modifier = Modifier
@@ -632,9 +660,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
         onDismissRequest = { showAodWarn = false },
         onJump = {
             showAodWarn = false
-            if (!AodState.openSettings(ctx)) {
-                Toast.makeText(ctx, "无法打开系统息屏设置，请手动前往", Toast.LENGTH_LONG).show()
-            }
+            openAodSettings()
         },
     )
 

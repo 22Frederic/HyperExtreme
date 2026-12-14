@@ -511,12 +511,8 @@ void main() {
      *
      * ## 取景
      *
-     * 相片内容有**独立取景**（官方 `u_frame_crop`，窗口是相纸里的正方形）。
-     * v1 直接从 `photoT`（已 cover 到屏幕）取中心正方形：`uContentZoom` 是取景框高度
-     * 占屏高的比例，x 方向乘 `uAspect` 保证不拉伸。
-     *
-     * 纸背用同一块内容的**镜像**（官方 `M_rear` 的近似）—— 不镜像的话衬纸看起来
-     * 像一块纯色板（2026-11-09 CPU 预览踩过）。
+     * 留光照片始终按原图固定取景，G 通道只控制可见区域。
+     * 目标界面与其它样式始终保留原有的整屏取景。
      */
     const val LIUGUANG_FRAG = """
 precision highp float;
@@ -542,6 +538,10 @@ uniform float uContent;      // 官方 values[3]：AOD 1.0 / 锁屏-桌面 aspec
  */
 uniform bool uGrayMask;
 uniform vec2 uRearOff;
+uniform vec4 uPaperUv; // 取景中心及遮罩画布到原图 UV 的两轴比例
+vec2 frameUv(vec2 q) {
+    return uPaperUv.xy + (q - vec2(0.5, 348.0 / 720.0)) * uPaperUv.zw;
+}
 
 // 相纸外框在 720 画布里的位置（复刻素材几何，逐帧对齐过）
 const float PAPER_L = 190.0 / 720.0;
@@ -575,29 +575,19 @@ void main() {
     //    quad 是正方形（以屏宽为单位），photoT 的 v 方向是屏幕高 ⇒ x 乘 aspect 才等比。
     vec2 cq = vec2(quv.x, 1.0 - quv.y);
     vec2 cuv = 0.5 + (cq - 0.5) * vec2(uAspect / uContent, 1.0 / uContent);
-    vec3 content = texture2D(uPhoto, clamp(cuv, 0.002, 0.998)).rgb;
-
-    // 官方 `chromakey_photo_frag` 的 `u_photo_alpha`（槽 7）：
-    // `contentColor = mix(launcherTex, contentColor, u_photo_alpha)`。
-    //
-    // 桌面态 alpha = 0 ⇒ **内容框里显示的是桌面壁纸**，跟着相纸一起缩放；
-    // AOD / 锁屏态 alpha = 1 ⇒ 只显示照片。
-    // 不做这一步的话，AOD 用另一张图时「退出 AOD」会在相片铺满后硬换成锁屏/桌面图。
-    // ⚠️ launcher 的取景坐标与 photo **完全同一个 `cuv`**（官方就是同一个
-    //    `v_content_texCoord`）—— 两张靶都是「cover 到屏幕比例」，所以能对上。
-    if (uPhotoAlpha < 0.999) {
+    // openalive 的 paired 路径：照片用固定 frame_crop，目标壁纸用动态 contentMatrix。
+    // 只由相纸的 modelMatrix 放大一次，G 通道展开只露出原图更多内容。
+    vec2 photoUv = uPaperUv.z > 0.0 ? frameUv(cq) : cuv;
+    vec3 content = texture2D(uPhoto, clamp(photoUv, 0.002, 0.998)).rgb;
+    if (uPhotoAlpha < 1.0) {
         vec3 launcher = texture2D(uLauncher, clamp(cuv, 0.002, 0.998)).rgb;
         content = mix(launcher, content, uPhotoAlpha);
     }
 
-    // 纸背 = 上层内容的**平移副本**（2026-11-10 用户口径：「上层显示什么，下层照搬」）。
-    //
-    // ⚠️ 原来写的是 `0.5 + (0.5 - cq.x) * …`（镜像）—— 衬纸本身比内容框右移 47/720，
-    //    再镜像一次直接变成负数（000 帧实测 ruv.x ∈ [−0.136, 0.852]），
-    //    被 `clamp` 全压到 0.002 ⇒ 衬纸区域整块是「照片最左一列」被横向拉满
-    //    = 横条纹。去掉镜像 + 减掉偏移后，坐标正好落回 [0.000, 0.994]。
+    // 纸背沿用本地遮罩测出的偏移，独立采样同一份原图，不参与正面的照片交叉。
     vec2 rc = cq - uRearOff;
-    vec2 ruv = 0.5 + (rc - 0.5) * vec2(uAspect / uContent, 1.0 / uContent);
+    vec2 ruv = uPaperUv.z > 0.0 ? frameUv(rc)
+        : 0.5 + (rc - 0.5) * vec2(uAspect / uContent, 1.0 / uContent);
     vec3 rear = texture2D(uPhoto, clamp(ruv, 0.002, 0.998)).rgb * 0.94;
 
     // ⚠️ 底色必须是**纯黑**（官方 `finalColor = vec3(0.0)`）。

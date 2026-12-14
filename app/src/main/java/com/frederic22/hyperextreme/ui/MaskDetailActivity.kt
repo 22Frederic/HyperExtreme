@@ -352,8 +352,9 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
                     ) {}
 
                     // 顶栏右上角那个重启按钮：弹窗本身与一级页面共用 [RestartDialog]。
+                    UpdateRestartDialog(state)
                     RestartDialog(
-                        show = askRestartAod,
+                        show = !UpdateRestart.occupied && askRestartAod,
                         onDismissRequest = { askRestartAod = false },
                         onConfirm = { state.restartTargets(it) },
                     )

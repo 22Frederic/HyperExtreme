@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Point
 import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.util.Size
@@ -15,11 +16,49 @@ import kotlin.math.roundToInt
 
 /** 平面取景以铺满屏幕为基准，中心坐标始终相对于整张原图。 */
 internal object AliveCrop {
+    // 留光第 0 帧的 G 通道，单位为 720 方形遮罩画布像素。
+    const val PAPER_WIDTH = 324f
+    const val PAPER_HEIGHT = 300f
+    const val PAPER_CENTER_Y = 348f / 720f
+    const val PAPER_RADIUS = 10f / PAPER_WIDTH
+    const val PAPER_ASPECT = PAPER_WIDTH / PAPER_HEIGHT
+
+    /** 从遮罩画布到原图的固定仿射映射。展开时只改变窗口，绝不按逐帧窗口高度重新 cover。 */
+    fun paperTransform(crop: SpatialCrop.Crop, width: Int, height: Int, uv: FloatArray) {
+        val rect = placement(crop, width.toFloat(), height.toFloat(), PAPER_WIDTH, PAPER_HEIGHT)
+        uv[0] = (PAPER_WIDTH * .5f - rect.left) / rect.width()
+        uv[1] = (PAPER_HEIGHT * .5f - rect.top) / rect.height()
+        uv[2] = 720f / rect.width()
+        uv[3] = 720f / rect.height()
+    }
+
+    /** 把旧版屏幕纹理上的照片窗口反算到原图坐标。超出手势范围的旧构图取最接近值。 */
+    fun legacyPaperCrop(old: SpatialCrop.Crop, screen: Size, w: Float, h: Float): SpatialCrop.Crop {
+        val sw = screen.width.toFloat()
+        val sh = screen.height.toFloat()
+        val c = clamp(old, w, h, sw, sh)
+        val scale = max(sw / w, sh / h) * c.zoom
+        val zoom = scale * 720f / sh / max(PAPER_WIDTH / w, PAPER_HEIGHT / h)
+        return clamp(c.copy(
+            cy = c.cy + (PAPER_CENTER_Y - 0.5f) * sh / (scale * h),
+            zoom = zoom.coerceIn(SpatialCrop.ZOOM_MIN, SpatialCrop.ZOOM_MAX),
+        ), w, h, PAPER_WIDTH, PAPER_HEIGHT)
+    }
+
+    @Suppress("DEPRECATION")
     fun screenSize(ctx: Context): Size {
-        val dm = ctx.resources.displayMetrics
-        val mode = ctx.getSystemService(DisplayManager::class.java)
-            ?.getDisplay(Display.DEFAULT_DISPLAY)?.mode
-        return Size(mode?.physicalWidth ?: dm.widthPixels, mode?.physicalHeight ?: dm.heightPixels)
+        // 默认显示屏的完整逻辑尺寸，包含系统栏，跟随系统分辨率设置。
+        val display = ctx.getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        val size = Point()
+        display?.getRealSize(size)
+        if (size.x <= 0 || size.y <= 0) {
+            val dm = ctx.resources.displayMetrics
+            size.set(dm.widthPixels, dm.heightPixels)
+        }
+        // 横屏重启 SystemUI 时仍按屏幕自然方向建层。物理模式只用于判断方向。
+        val landscape = display?.mode?.let { it.physicalWidth > it.physicalHeight } ?: false
+        return if ((size.x > size.y) == landscape) Size(size.x, size.y) else Size(size.y, size.x)
     }
 
     fun encode(crop: SpatialCrop.Crop): FloatArray =
@@ -63,6 +102,7 @@ internal object AliveCrop {
         render(src, crop, width, (width * screen.height.toFloat() / screen.width).roundToInt())
 
     data class Applied(
+        val aod: SpatialCrop.Crop,
         val lock: SpatialCrop.Crop,
         val desktop: SpatialCrop.Crop,
         val followLock: Boolean,
@@ -74,6 +114,7 @@ internal object AliveCrop {
             ctx.contentResolver.call(MaskProvider.configUri(), MaskProvider.METHOD_ALIVE_CROP, id, null)
         }.getOrNull()
         return Applied(
+            aod = decode(result?.getFloatArray("aodCrop")),
             lock = decode(result?.getFloatArray("lockCrop")),
             desktop = decode(result?.getFloatArray("desktopCrop")),
             followLock = result?.getBoolean("followLock") == true,

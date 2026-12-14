@@ -1338,6 +1338,7 @@ internal fun SettingsTab(
         ActivityResultContracts.StartActivityForResult(),
     ) { state.applyHomeBgCustom(System.currentTimeMillis()) }
     // 「恢复到默认背景」确认框（常驻组合树、用 show 控制 —— 条件包裹会让退出动画播不出来）。
+    var showAutoRestartConfirm by remember { mutableStateOf(false) }
     var showResetBgConfirm by remember { mutableStateOf(false) }
     // 有没有选过自定义背景（决定「已选择」summary 与「恢复到默认背景」那一行）。
     val hasCustomBg = state.homeBgCustom > 0L
@@ -1472,6 +1473,15 @@ internal fun SettingsTab(
             insideMargin = PaddingValues(0.dp),
         ) {
             DropdownRow(
+                title = "模块更新作用域重启",
+                options = listOf("每次弹窗询问", "不执行重启", "自动重启"),
+                selectedIndex = state.updateRestartMode,
+                onSelect = { mode ->
+                    if (mode == 2 && state.updateRestartMode != 2) showAutoRestartConfirm = true
+                    else state.applyUpdateRestartMode(mode)
+                },
+            )
+            DropdownRow(
                 title = "图片选择调用方式",
                 options = listOf("系统相册组件", "系统文件管理组件"),
                 selectedIndex = state.imagePickMode,
@@ -1507,6 +1517,27 @@ internal fun SettingsTab(
                 checked = state.verbose,
                 onCheckedChange = { state.applyVerbose(it) },
             )
+        }
+    }
+
+    AppGlassDialog(
+        title = "请确认",
+        summary = "在每次更新模块后，进入模块将自动重启所有作用域。",
+        show = showAutoRestartConfirm,
+        onDismissRequest = { showAutoRestartConfirm = false },
+    ) {
+        val dismiss = LocalDismissState.current
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+            TextButtonLike(text = "取消") {
+                showAutoRestartConfirm = false
+                dismiss?.invoke()
+            }
+            Spacer(Modifier.width(20.dp))
+            TextButtonLike(text = "确认", danger = true) {
+                state.applyUpdateRestartMode(2)
+                showAutoRestartConfirm = false
+                dismiss?.invoke()
+            }
         }
     }
 
@@ -2193,7 +2224,7 @@ private fun LinkRow(title: String, summary: String?, onClick: () -> Unit) {
 
 /** 右侧那个 ">"：颜色与尺寸照官方 `ArrowPreference` 的 endAction 画法（开发者卡也用它）。 */
 @Composable
-private fun RowScope.LinkArrow() {
+internal fun RowScope.LinkArrow() {
     Image(
         imageVector = ChevronForwardIcon,
         contentDescription = null,

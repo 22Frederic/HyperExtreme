@@ -117,8 +117,10 @@ internal object AliveMaskFrames {
         }
     }
 
-    /** 已经排队/正在解压的帧号，避免同一帧被重复提交。 */
-    private val pending = HashSet<Int>()
+    // 每代素材只安排一个解码循环。队首是当前请求，正在解码的一帧不会被打断。
+    private val pending = ArrayDeque<Int>(CACHE_MAX)
+    private var decoding = -1
+    private var draining = false
 
     /** 解码用的暂存（单线程 worker 独占，不参与同步）。 */
     private var scratch: ByteArray? = null
@@ -156,6 +158,8 @@ internal object AliveMaskFrames {
             cache.clear()
             pool.clear()
             pending.clear()
+            decoding = -1
+            draining = false
             grayCache.clear()
         }
         scratch = null
@@ -351,34 +355,46 @@ internal object AliveMaskFrames {
      * ⚠️ 方向必须和播放方向一致：进 AOD 是**倒放**（60→0），预取也得分往前，
      * 否则 worker 队列里排的全是反方向用不上的帧（v1.22.56 就是这么丢掉整个相卡的）。
      */
-    fun prefetch(from: Int, count: Int = 3, step: Int = 1) {
-        val a: AssetManager
-        val token: Int
-        val selected: Sequence
-        synchronized(lock) {
-            a = assets ?: return
-            token = generation
-            selected = sequence
-        }
+    fun prefetch(from: Int, count: Int = 3, step: Int = 1, newRun: Boolean = false) {
         if (count <= 0 || step == 0) return
-        for (k in 0 until count) {
-            val i = (from + k * step).coerceIn(0, FRAMES - 1)
-            val need = synchronized(lock) { token == generation && !cache.containsKey(i) && pending.add(i) }
-            if (!need) continue
-            worker.execute {
-                val buf = runCatching { decode(a, i, selected) }.getOrNull()
-                // **在解码线程顺手把灰度 + bbox 算好**（2026-11-10 修卡顿）：
-                // 这段原来是 GL 线程懒生成的，转场时每帧要 3 × 129 600 次绝对读、约 1.5ms，
-                // 加上 `grayCache` 只有 12 帧、31 帧的转场几乎每帧 miss ⇒ 直接吃掉帧预算。
-                val gf = if (buf != null) runCatching { buildGray(buf, selected) }.getOrNull() else null
-                synchronized(lock) {
-                    if (token != generation) return@execute
-                    pending.remove(i)
-                    if (buf != null) {
-                        putLocked(i, buf)
-                        if (gf != null) grayCache[i] = gf
-                        decodedCount++
-                    }
+        synchronized(lock) {
+            val a = assets ?: return
+            val token = generation
+            val selected = sequence
+            // 反向时丢弃旧方向尚未开始的工作，保留两端常驻帧和已解码缓存。
+            if (newRun) pending.removeAll { it != pinned[0] && it != pinned[1] }
+            // 倒序插到队首，使 from 最先执行。peek 缺帧时也能将当前帧提到最前。
+            for (k in count - 1 downTo 0) {
+                val i = (from + k * step).coerceIn(0, selected.frames - 1)
+                if (i == decoding || cache.containsKey(i)) continue
+                pending.remove(i)
+                pending.addFirst(i)
+            }
+            if (draining || pending.isEmpty()) return
+            draining = true
+            worker.execute { drain(a, selected, token) }
+        }
+    }
+
+    private fun drain(a: AssetManager, selected: Sequence, token: Int) {
+        while (true) {
+            val i = synchronized(lock) {
+                if (token != generation) return
+                if (pending.isEmpty()) {
+                    draining = false
+                    return
+                }
+                pending.removeFirst().also { decoding = it }
+            }
+            val buf = runCatching { decode(a, i, selected) }.getOrNull()
+            val gf = if (buf != null) runCatching { buildGray(buf, selected) }.getOrNull() else null
+            synchronized(lock) {
+                if (token != generation) return
+                decoding = -1
+                if (buf != null) {
+                    putLocked(i, buf)
+                    if (gf != null) grayCache[i] = gf
+                    decodedCount++
                 }
             }
         }

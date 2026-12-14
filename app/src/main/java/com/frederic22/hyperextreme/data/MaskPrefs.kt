@@ -727,11 +727,14 @@ class MaskPrefs(context: Context) {
      * 上次已处理「模块更新」的 versionCode（**0 = 从未处理过**）。
      *
      * 用途：App 启动时与 `PackageManager.longVersionCode` 比对，不同就停用正在生效的壁纸
-     * （见 `MaskUiState.resetWallpapersIfUpdated`）。0 也视为「需要处理一次」——
-     * 全新安装没有 active 壁纸，`*Control.disable` 内部会早退，不会误弹。
+     * （见 `UpdateRestart.onEntry`）。首次安装只记录版本，不触发升级弹窗或重启。
      */
     val lastInstalledCode: Long
         get() = prefs.getLong(KEY_LAST_INSTALLED_CODE, 0L)
+
+    var updateRestartMode: Int
+        get() = prefs.getInt("update_restart_mode", 0).coerceIn(0, 2)
+        set(value) { prefs.edit().putInt("update_restart_mode", value).apply() }
 
     fun setLastInstalledCode(value: Long) {
         prefs.edit().putLong(KEY_LAST_INSTALLED_CODE, value).commit()
@@ -1320,7 +1323,7 @@ class MaskPrefs(context: Context) {
         /** 自动检测最后执行那天的北京时间日期（`yyyy-MM-dd`），一天最多一次请求的闸门。 */
         const val KEY_UPDATE_LAST_AUTO = "update_last_auto_date"
 
-        /** 上次已处理过「模块更新」的 versionCode（App 启动时检测，见 `MaskUiState.resetWallpapersIfUpdated`）。 */
+        /** 上次已处理过「模块更新」的 versionCode（App 启动时检测，见 `UpdateRestart.onEntry`）。 */
         const val KEY_LAST_INSTALLED_CODE = "last_installed_code"
         const val KEY_INJECTED_WALLPAPER = "injected_wallpaper_md5"
         const val KEY_WALLPAPER_SIZE = "wallpaper_size"

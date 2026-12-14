@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
@@ -69,7 +71,12 @@ import java.io.File
 import com.frederic22.hyperextreme.data.MaskPrefs
 import com.frederic22.hyperextreme.data.RasterStore
 import com.frederic22.hyperextreme.ui.nav.NavBarBottomGap
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -110,7 +117,7 @@ private val ALIVE_CARD_RADIUS = 16.dp
  * [导入/更换锁屏的遮罩或主体]
  * ```
  *
- * * **AOD 卡**不可点 —— 它的内容是锁屏图算出来的预览（球心固定屏幕 0.5）；
+ * * **AOD 卡**仅留光可点，有图取景，无图选图；
  * * **锁屏卡**点击导图，导入后立刻重算 AOD 预览；
  * * **桌面卡**点击导图；开了「桌面与锁屏一致」就置灰、直接显示锁屏那张。
  *
@@ -164,18 +171,6 @@ internal fun AliveGroupSheet(
     var checking by remember { mutableStateOf(false) }
     var showDiscard by remember { mutableStateOf(false) }
 
-    LaunchedEffect(show, group?.id) {
-        if (!show) return@LaunchedEffect
-        val g = group ?: return@LaunchedEffect
-        // 每次打开都新建一份草稿：上次残留的改动不该跟着这一次
-        draft = AliveStore.Draft(g)
-        working = g
-        runningTask = null
-        closed = false
-        checking = false
-        showDiscard = false
-    }
-
     // 各槽按源图及取景各自缓存，修改桌面不会重解锁屏和 AOD。
     val screen = remember(ctx) { AliveCrop.screenSize(ctx) }
     val density = LocalDensity.current
@@ -186,12 +181,19 @@ internal fun AliveGroupSheet(
     var lockKeyCached by remember { mutableStateOf<Pair<File, SpatialCrop.Crop>?>(null) }
     var deskKeyCached by remember { mutableStateOf<Triple<File, SpatialCrop.Crop, Int>?>(null) }
     var deskFadeMs by remember { mutableStateOf(COVER_FADE_MS) }
-    var aodFile by remember { mutableStateOf<String?>(null) }
-    // AOD 预览的版本号（见 `AliveItem.aodVer`）：草稿期预览写的是**固定名** `aod.png.draft`，
-    // 路径不变 ⇒ 只看路径永远发现不了「内容换了」。切样式时靠它触发重解码。
-    var aodVer by remember { mutableStateOf(-1L) }
+    // 预览仅在内存里更新，确认时才落盘，避免与锁屏景深同时改写草稿。
+    val previewMutex = remember { Mutex() }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    var previewDirty by remember { mutableStateOf(false) }
+    var previewFailed by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    LaunchedEffect(draft) {
+        val file = draft?.item?.aod
+        val initial = file?.let { withContext(Dispatchers.IO) { AliveStore.decode(it, 720) } }
+        if (!previewDirty) aodBmp = initial
+    }
     LaunchedEffect(
-        working?.lock, working?.desktop, working?.aod, working?.aodVer, working?.followLock,
+        working?.lock, working?.desktop, working?.followLock,
         working?.lockCrop, working?.desktopCrop, working?.desktopBlur, screen, blurRadius,
     ) {
         val g = working ?: return@LaunchedEffect
@@ -199,7 +201,6 @@ internal fun AliveGroupSheet(
         val deskKey = g.desktopSource?.let {
             Triple(it, g.desktopCrop, if (g.desktopBlur) blurRadius else 0)
         }
-        val aodKey = g.aod?.absolutePath
         if (lockKey != lockKeyCached) {
             lockBmp = withContext(Dispatchers.IO) {
                 lockKey?.let { (file, crop) -> CoverBitmap.decode(file, output, aliveCrop = crop) }
@@ -228,11 +229,6 @@ internal fun AliveGroupSheet(
             deskBmp = next
             deskKeyCached = deskKey
         }
-        if (aodKey != aodFile || g.aodVer != aodVer) {
-            aodBmp = withContext(Dispatchers.IO) { g.aod?.let { AliveStore.decode(it, 720) } }
-            aodFile = aodKey
-            aodVer = g.aodVer
-        }
         // ⚠️ **不要 recycle 旧的**：Compose 的 `asImageBitmap()` 仍持有引用，
         // 旧的被回收后下一次绘制直接抛「trying to use a recycled bitmap」。
         // 720 短边的几张小图交给 GC 就行，一次浮页最多重解三四回。
@@ -255,38 +251,67 @@ internal fun AliveGroupSheet(
      * 算法看 [AliveItem.style]：启航画圆球，其余样式使用各自的遮罩。
      * 源为空（留光 + 关一致 + 还没选图）时把预览清掉，卡片回到「新建」态。
      */
-    suspend fun regenerateAod(item: AliveItem): Boolean {
-        val d = draft ?: return false
+    fun regenerateAod(item: AliveItem, rollbackCrop: (() -> Unit)? = null) {
+        previewJob?.cancel()
         val srcFile = item.effectiveAodSrc
+        previewFailed = false
+        generating = srcFile != null
         if (srcFile == null) {
-            working = withContext(Dispatchers.IO) { d.setAod(null) }
-            return true
+            previewDirty = true
+            aodBmp = null
+            return
         }
-        generating = true
-        try {
-            val crop = if (item.aodUsesLock) item.lockCrop else SpatialCrop.DEFAULT
-            val preview = withContext(Dispatchers.IO) {
-                val src = AliveStore.decode(srcFile, 1080) ?: return@withContext null
-                try {
-                    if (item.style in AliveStore.STYLE_LIUGUANG..AliveStore.STYLE_YINHE) {
-                        AlivePreview.renderMask(ctx.assets, src, screen, crop, item.style)
-                    } else {
-                        AlivePreview.render(src, screen, crop)
+        val crop = if (item.style == AliveStore.STYLE_LIUGUANG) item.aodCrop else item.lockCrop
+        previewJob = scope.launch {
+            // 解码和绘制不可中断，连切时只让最后一个请求排队，旧结果不回填。
+            val preview = previewMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    val src = AliveStore.decode(srcFile, 1080) ?: return@withContext null
+                    try {
+                        if (item.style in AliveStore.STYLE_LIUGUANG..AliveStore.STYLE_YINHE) {
+                            AlivePreview.renderMask(ctx.assets, src, screen, crop, item.style)
+                        } else {
+                            AlivePreview.render(src, screen, crop)
+                        }
+                    } finally {
+                        src.recycle()
                     }
-                } finally {
-                    src.recycle()
                 }
-            } ?: return false
-            val next = try {
-                withContext(Dispatchers.IO) { d.setAod(preview) }
-            } finally {
-                preview.recycle()
             }
-            working = next
-            return next.aodVer != item.aodVer && next.aod != null
-        } finally {
+            if (preview != null) {
+                aodBmp = preview
+                previewDirty = true
+            } else {
+                previewFailed = true
+                if (rollbackCrop != null) {
+                    snapshotFlow { importing || maskBusy || runningTask != null }.first { !it }
+                    rollbackCrop()
+                }
+                AppToast.show(ctx, "无法更新 AOD 预览")
+            }
             generating = false
         }
+    }
+
+    LaunchedEffect(show, group?.id) {
+        if (!show) return@LaunchedEffect
+        val g = group ?: return@LaunchedEffect
+        // 每次打开都新建一份草稿：上次残留的改动不该跟着这一次
+        previewJob?.cancel()
+        previewJob = null
+        generating = false
+        previewDirty = false
+        previewFailed = false
+        saving = false
+        aodBmp = null
+        draft = AliveStore.Draft(g)
+        working = g
+        runningTask = null
+        closed = false
+        checking = false
+        showDiscard = false
+        // 旧窗口可能超出 2×。按迁移后的实际取景刷新草稿，不触碰已保存的预览。
+        if (g.legacyPaperPreview && g.effectiveAodSrc != null) regenerateAod(g)
     }
 
     val cropEditor = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -296,23 +321,26 @@ internal fun AliveGroupSheet(
         val selection = HomeBgCropActivity.aliveSelection(result.data) ?: return@rememberLauncherForActivityResult
         val d = draft ?: return@rememberLauncherForActivityResult
         val current = working ?: return@rememberLauncherForActivityResult
-        val lockSlot = selection.slot == AliveStore.Slot.LOCK
-        val file = if (lockSlot) current.lock else current.desktopSource
-        val oldCrop = if (lockSlot) current.lockCrop else current.desktopCrop
-        val blurChanged = !lockSlot && current.desktopBlur != selection.desktopBlur
+        val (file, oldCrop) = when (selection.slot) {
+            AliveStore.Slot.AOD -> {
+                if (current.style != AliveStore.STYLE_LIUGUANG) return@rememberLauncherForActivityResult
+                current.effectiveAodSrc to current.aodCrop
+            }
+            AliveStore.Slot.LOCK -> current.lock to current.lockCrop
+            AliveStore.Slot.DESKTOP -> current.desktopSource to current.desktopCrop
+        }
+        val blurChanged = selection.slot == AliveStore.Slot.DESKTOP && current.desktopBlur != selection.desktopBlur
         if (selection.file != file || (selection.crop == oldCrop && !blurChanged)) {
             return@rememberLauncherForActivityResult
         }
         val next = d.setCrop(selection.slot, selection.crop, selection.desktopBlur)
-        if (lockSlot && next.aodUsesLock) {
-            scope.launch {
-                if (!regenerateAod(next)) {
-                    working = d.setCrop(selection.slot, oldCrop)
-                    AppToast.show(ctx, "无法更新 AOD 预览")
-                }
+        working = next
+        if (selection.slot == AliveStore.Slot.AOD ||
+            (selection.slot == AliveStore.Slot.LOCK && next.style != AliveStore.STYLE_LIUGUANG)
+        ) {
+            regenerateAod(next) {
+                working = d.setCrop(selection.slot, oldCrop)
             }
-        } else {
-            working = next
         }
     }
 
@@ -326,7 +354,11 @@ internal fun AliveGroupSheet(
         scope.launch {
             importing = true
             try {
-                working = withContext(Dispatchers.IO) { d.clearSlot(slot) }
+                val next = withContext(Dispatchers.IO) { d.clearSlot(slot) }
+                working = next
+                if (slot == AliveStore.Slot.AOD || (slot == AliveStore.Slot.LOCK && next.aodUsesLock)) {
+                    regenerateAod(next)
+                }
             } finally {
                 importing = false
             }
@@ -471,7 +503,7 @@ internal fun AliveGroupSheet(
      * 用户 2026-11-09：「alive 壁纸控件更改过，即便点左上角关闭也会被存储，
      * 应该像光栅一样更改要点击右上角确认才生效」。
      */
-    val busy = generating || importing || maskBusy || runningTask != null || checking
+    val busy = saving || importing || maskBusy || runningTask != null || checking
     val pendingEdits = working?.let { item ->
         group != null && item.copy(aod = group.aod, aodVer = group.aodVer) != group
     } == true
@@ -479,6 +511,7 @@ internal fun AliveGroupSheet(
     fun close() {
         if (closed) return
         closed = true
+        previewJob?.cancel()
         val d = draft
         val g = working
         if (isNew) {
@@ -520,7 +553,7 @@ internal fun AliveGroupSheet(
     }
 
     fun finish() {
-        if (closed || busy || showDiscard) return
+        if (closed || saving || busy || showDiscard) return
         val g = working
         if (g != null) {
             val missing = buildList {
@@ -533,21 +566,41 @@ internal fun AliveGroupSheet(
                 return
             }
         }
-        android.util.Log.i(
-            "HX-ALIVE-UI",
-            "finish: isNew=$isNew id=${g?.id} style=${g?.style} lock=${g?.lock?.name} " +
-                "desk=${g?.desktop?.name} isEmpty=${g?.isEmpty} followLock=${g?.followLock}",
-        )
-        closed = true
-        draft?.commit()
-        // 新建的组排到第一个（与光栅 `RasterGroupSheet.finish` **完全同位置、同条件**）：
-        // 顺序持久化在 `aliveGroupOrder`，页面 onDismiss 的 reload 会按它重排。
-        // 编辑已有组不动顺序（v1.22.37 用户报过：一编辑就跳到第一个）。
-        if (isNew && g != null && !g.isEmpty) {
-            val p = MaskPrefs(ctx)
-            p.setAliveGroupOrder(listOf(g.id) + p.aliveGroupOrder.filterNot { it == g.id })
+        val d = draft ?: return
+        saving = true
+        scope.launch {
+            try {
+                if (previewFailed) regenerateAod(d.item)
+                previewJob?.join()
+                if (previewFailed || draft !== d || closed) return@launch
+                if (previewDirty) {
+                    val bitmap = aodBmp
+                    val before = d.item.aodVer
+                    val next = withContext(Dispatchers.IO) { d.setAod(bitmap) }
+                    if (next.aodVer == before) {
+                        AppToast.show(ctx, "无法更新 AOD 预览")
+                        return@launch
+                    }
+                }
+                android.util.Log.i(
+                    "HX-ALIVE-UI",
+                    "finish: isNew=$isNew id=${g?.id} style=${g?.style} lock=${g?.lock?.name} " +
+                        "desk=${g?.desktop?.name} isEmpty=${g?.isEmpty} followLock=${g?.followLock}",
+                )
+                closed = true
+                d.commit()
+                // 新建的组排到第一个（与光栅 `RasterGroupSheet.finish` **完全同位置、同条件**）：
+                // 顺序持久化在 `aliveGroupOrder`，页面 onDismiss 的 reload 会按它重排。
+                // 编辑已有组不动顺序（v1.22.37 用户报过：一编辑就跳到第一个）。
+                if (isNew && g != null && !g.isEmpty) {
+                    val p = MaskPrefs(ctx)
+                    p.setAliveGroupOrder(listOf(g.id) + p.aliveGroupOrder.filterNot { it == g.id })
+                }
+                onDismiss()
+            } finally {
+                saving = false
+            }
         }
-        onDismiss()
     }
 
     // 玻璃浮页（miuix 0.9.5）：窗口级 WindowBottomSheet → 同层级 GlassBottomSheet。
@@ -619,30 +672,38 @@ internal fun AliveGroupSheet(
                     ),
                     horizontalArrangement = Arrangement.spacedBy(ALIVE_SLOT_GAP),
                 ) {
-                // AOD：默认是「算出来的预览」、不可点；
-                // 只有「留光 + 关『AOD 与锁屏一致』」才允许给 AOD 单独选图
+                // 留光共享锁屏原图时仍可独立取景，只有独立源图允许删除。
                 val aodPickable = g?.aodPickable == true
                 AliveSlot(
                     title = "AOD",
                     bitmap = aodBmp,
-                    enabled = idle && aodPickable,
+                    removeKey = g?.aodSrc,
+                    openFilled = true,
+                    enabled = idle && g?.style == AliveStore.STYLE_LIUGUANG,
                     // 只有「没有旧图可看」时才盖忙碌暗罩（首次生成 / 清空后重建）。
-                    // 切样式时旧预览要一直留着，等新图来了由 `Crossfade` 交叉过渡 ——
+                    // 切样式时旧预览要一直留着，新图就绪后覆盖淡入 ——
                     // 中间压一层暗罩会让人误以为图没了（2026-11-09 用户要求）。
                     busy = generating && aodBmp == null,
                     width = slotW,
                     height = slotH,
                     // 自己选的图才给删（删完回到「新建」态）；跟随锁屏时这张是生成物，不给删
-                    onRemove = if (idle && aodPickable && g?.aodSrc != null) {
+                    onRemove = if (!showDiscard && aodPickable && g?.aodSrc != null) {
                         ({ removeSlot(AliveStore.Slot.AOD) })
                     } else {
                         null
                     },
                     onClick = {
                         haptic()
-                        aodPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
+                        val file = g?.effectiveAodSrc
+                        when {
+                            g != null && file != null -> cropEditor.launch(
+                                HomeBgCropActivity.aliveIntent(ctx, file, AliveStore.Slot.AOD, g.aodCrop),
+                            )
+                            g?.aodUsesLock == true -> openLockSlot(g)
+                            else -> aodPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        }
                     },
                 )
                 // 锁屏有图时进入显示区域，空槽用于选图。
@@ -653,7 +714,7 @@ internal fun AliveGroupSheet(
                     enabled = idle,
                     width = slotW,
                     height = slotH,
-                    onRemove = if (idle && lockBmp != null) ({ removeSlot(AliveStore.Slot.LOCK) }) else null,
+                    onRemove = if (!showDiscard && g?.lock != null && lockBmp != null) ({ removeSlot(AliveStore.Slot.LOCK) }) else null,
                     onClick = {
                         haptic()
                         openLockSlot(g)
@@ -669,7 +730,7 @@ internal fun AliveGroupSheet(
                     width = slotW,
                     height = slotH,
                     // 开「一致」时桌面显示的是锁屏那张，删除钮属于锁屏卡
-                    onRemove = if (idle && deskBmp != null && g?.followLock != true) {
+                    onRemove = if (!showDiscard && g?.desktop != null && !g.followLock && deskBmp != null) {
                         ({ removeSlot(AliveStore.Slot.DESKTOP) })
                     } else {
                         null
@@ -769,7 +830,7 @@ internal fun AliveGroupSheet(
                         val next = d.setStyle(index)
                         working = next
                         // 样式变了预览必须重算（球 ↔ 相片）
-                        scope.launch { regenerateAod(next) }
+                        regenerateAod(next)
                     },
                 )
 
@@ -784,7 +845,7 @@ internal fun AliveGroupSheet(
                             val cur = working ?: return@clickable
                             val next = d.setAodFollowLock(!cur.aodFollowLock)
                             working = next
-                            scope.launch { regenerateAod(next) }
+                            regenerateAod(next)
                         },
                 ) {
                     Row(
@@ -826,7 +887,7 @@ internal fun AliveGroupSheet(
                                 val d = draft ?: return@Switch
                                 val next = d.setAodFollowLock(on)
                                 working = next
-                                scope.launch { regenerateAod(next) }
+                                regenerateAod(next)
                             },
                             enabled = aodRowEnabled,
                         )
@@ -1059,13 +1120,13 @@ private fun AliveSlot(
     width: Dp,
     height: Dp,
     busy: Boolean = false,
+    removeKey: Any? = bitmap,
     /** 有图时右上角出现删除钮（照光栅 `PickCard` 的 `RemoveBadge`）；null = 这个槽不能删。 */
     onRemove: (() -> Unit)? = null,
     openFilled: Boolean = false,
     fadeMs: Int = COVER_FADE_MS,
     onClick: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     // 缩略图圆角 = 系统屏幕圆角 × 卡宽比（2026-11-27，与卡片流 / 光栅槽位同一口径）。
     // 不是固定 16dp：卡片是「缩小的一屏」，换台圆角不同的设备必须跟着走。
     val slotDensity = LocalDensity.current
@@ -1075,13 +1136,21 @@ private fun AliveSlot(
         screen.width.toFloat(),
     )
     val slotRadius: Dp = with(slotDensity) { slotRadiusPx.toDp() }
-    // 徽标淡出（点击后 150ms 才真的清数据，让缩放/淡出播完 —— 与光栅同一条动画）
-    var removing by remember(bitmap) { mutableStateOf(false) }
+    // 能否显示由图片归属和弹窗决定，解码、检查草稿等短暂忙碌只禁用点击。
+    var removing by remember(removeKey, onRemove != null) { mutableStateOf(false) }
+    val canRemove = enabled && onRemove != null
+    val removeAction by androidx.compose.runtime.rememberUpdatedState(if (enabled) onRemove else null)
     val badge by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (removing) 0f else 1f,
-        animationSpec = androidx.compose.animation.core.tween(BADGE_FADE_MS),
+        targetValue = if (onRemove != null && !removing) 1f else 0f,
+        animationSpec = tween(BADGE_FADE_MS),
         label = "aliveBadge",
     )
+    LaunchedEffect(removing, removeKey) {
+        if (!removing) return@LaunchedEffect
+        kotlinx.coroutines.delay(BADGE_FADE_MS.toLong())
+        val remove = removeAction
+        if (remove != null) remove() else removing = false
+    }
     Column(
         modifier = Modifier.width(width),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1113,16 +1182,13 @@ private fun AliveSlot(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                // 换图走 **150ms 叠化**（2026-11-08 用户要求「交叉过渡」）：
-                // 直接换 bitmap 是硬切，而卡里经常变（导入、算完 AOD 预览、删除）。
-                // 用 `Crossfade` 而不是光栅 `CardImage` 的「新图淡入」——
-                // 那个旧图当帧就没了，只有新图从 0 抬到 1，不是真正的交叉。
+                // 只有新建卡与有图态之间需要双向淡变。两张照片切换时保留不透明底图。
                 Crossfade(
-                    targetState = bitmap,
-                    animationSpec = androidx.compose.animation.core.tween(fadeMs),
+                    targetState = bitmap != null,
+                    animationSpec = tween(fadeMs),
                     label = "aliveSlot",
-                ) { bmp ->
-                    if (bmp == null) {
+                ) { filled ->
+                    if (!filled) {
                         NewCard(
                             cardW = width,
                             cardH = height,
@@ -1136,12 +1202,7 @@ private fun AliveSlot(
                             onClick = onClick,
                         )
                     } else {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
-                            contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(width, height),
-                        )
+                        AlivePreviewLayers(bitmap, title, width, height, fadeMs)
                     }
                 }
                 if (busy) {
@@ -1154,11 +1215,12 @@ private fun AliveSlot(
                 }
             }
             // 删除钮：右上角、圆心落在卡片 1/4 处（与光栅 `CARD_BADGE_CENTER_RATIO` 一致），
-            // 缩放 0.75→1 + 淡入淡出走 150ms。**有图就常驻**（Alive 没有选中态）。
-            if (onRemove != null && badge > 0.01f) {
+            // 缩放与透明度同时变化，退出完成后再移除组件。
+            if (badge > 0f) {
                 val d = width * DELETE_CIRCLE_RATIO
                 RemoveBadge(
                     diameter = d,
+                    enabled = canRemove && !removing,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .zIndex(1f)
@@ -1172,14 +1234,7 @@ private fun AliveSlot(
                             scaleY = sc
                             alpha = badge
                         },
-                    onClick = {
-                        if (removing) return@RemoveBadge
-                        removing = true
-                        scope.launch {
-                            kotlinx.coroutines.delay(BADGE_FADE_MS.toLong())
-                            onRemove()
-                        }
-                    },
+                    onClick = { removing = true },
                 )
             }
         }
@@ -1191,6 +1246,38 @@ private fun AliveSlot(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+private class PreviewLayer(val image: android.graphics.Bitmap, initial: Float) {
+    val alpha = Animatable(initial)
+}
+
+@Composable
+private fun AlivePreviewLayers(
+    bitmap: android.graphics.Bitmap?, title: String, width: Dp, height: Dp, fadeMs: Int,
+) {
+    // 旧图保持原样。快速换图时上一轮停在当前透明度，新一轮从眼前的画面继续覆盖。
+    var layers by remember { mutableStateOf(listOfNotNull(bitmap?.let { PreviewLayer(it, 1f) })) }
+    LaunchedEffect(bitmap) {
+        // 切到新建卡时，外层 Crossfade 还要用最后显示的画面淡出。
+        val next = bitmap ?: return@LaunchedEffect
+        if (layers.size == 1 && layers.first().image === next) return@LaunchedEffect
+        val top = PreviewLayer(next, 0f)
+        layers = layers + top
+        top.alpha.animateTo(1f, tween(fadeMs))
+        // LaunchedEffect 在目标变化时取消，只有完整淡入的这一轮才释放旧图引用。
+        layers = listOf(top)
+    }
+    Box(Modifier.size(width, height)) {
+        layers.forEachIndexed { index, layer ->
+            Image(
+                bitmap = layer.image.asImageBitmap(),
+                contentDescription = if (index == layers.lastIndex) title else null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(width, height).graphicsLayer { alpha = layer.alpha.value },
+            )
+        }
     }
 }
 

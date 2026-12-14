@@ -91,6 +91,16 @@ internal object SpatialUnlockFade {
     }
 
     fun install(module: XposedModule, loader: ClassLoader): Boolean {
+        runCatching {
+            val method = Class.forName(CLS_MEDIATOR, false, loader).getDeclaredMethod("keyguardGoingAway")
+            module.hook(method).intercept(object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    runCatching { if (AliveRenderer.isRunning()) AliveRenderer.onKeyguardGoingAway() }
+                    return chain.proceed()
+                }
+            })
+            log("已挂 keyguardGoingAway 入口，Alive 解锁提前预热")
+        }.onFailure { log("Alive 提前预热不可用，保留正式解锁路径 $it") }
         val dismissOk = installDismissAnimHook(module, loader)
         val exitOk = installExitAnimHook(module, loader)
         val stateOk = installStateHook(module, loader)

@@ -8,7 +8,7 @@ import android.view.animation.PathInterpolator
  * **动画参数照 openalive 的 `PhotoStyle(1, "leave_light", ...)` + `FrameMotion`**
  * （用户 2026-11-09：「动画参数尽量与 openalive 保持一致，不要参考分支的，分支的动画有问题」）：
  *
- * | 轨道 | 进 AOD | 出 AOD |
+ * | 轨道 | 出 AOD（open） | 进 AOD（close） |
  * |---|---|---|
  * | 相纸边长 / 中心（槽 2/4/5） | **517ms，delay 50ms**，`(.28,0,.33,1)` | **450ms**，`(.28,0,.33,1)` |
  * | 倾角（槽 1） | **167ms**，`(.33,0,.67,1)` | **450ms**，`(.28,0,.33,1)` |
@@ -50,38 +50,16 @@ internal object AliveLiuguang {
     private const val OPEN_GEOM_DELAY = 50L
     private const val OPEN_ROT_MS = 167L
     private const val CLOSE_MS = 450L
-    private const val MASK_MS = 483L
 
     private val GEOM_CURVE = PathInterpolator(0.28f, 0f, 0.33f, 1f)
     /** 内容缩放（官方槽 3 用 `AccelerateDecelerateInterpolator`，400ms 无延迟）。 */
     private val CONTENT_CURVE = android.view.animation.AccelerateDecelerateInterpolator()
     private const val CONTENT_MS = 400L
     private val ROT_OPEN_CURVE = PathInterpolator(0.33f, 0f, 0.67f, 1f)
-    /**
-     * 进出 AOD 的整体时长（给 renderer 判「还在转场」用）。
-     *
-     * ⚠️ 出口取 **483**（= `MASK_MS`）而不是 450：几何 450ms 就走完了，但遮罩时间轴要
-     * 483ms 才到 end 帧。取 450 会让最后 33ms 的遮罩被 `settle` 硬跳到 end（差一帧形状）。
-     */
-    const val OPEN_TOTAL_MS = OPEN_GEOM_MS + OPEN_GEOM_DELAY
-    const val CLOSE_TOTAL_MS = MASK_MS
-
-    /**
-     * 三界混合时长（官方 `FrameMotion.prepare` 的口径）：
-     * `max(PhotoStyle.durations[tr], SceneMotion.blendDuration(tr))`。
-     *
-     * | tr | `durations[tr]` | `blendDuration` | 取 |
-     * |---|---|---|---|
-     * | 0（AOD→锁屏） | 567 | 400 | **567** |
-     * | 1（锁屏→AOD） | 530 | 400 | **530** |
-     * | 2（AOD→桌面） | 567 | 400 | **567** |
-     * | 3（桌面→AOD） | 530 | 400 | **530** |
-     *
-     * **混合永远比几何长**（567 vs 450）—— 相片铺满后混合还要跑 117ms，
-     * 这就是「AOD→桌面 到最后还差一点点」的正解（之前三者同长是错的）。
-     */
-    const val BLEND_OPEN_MS = 567L
-    const val BLEND_EXIT_MS = 567L
+    // SceneMotion.transition: 0/2 是从 AOD 展开，1/3 是收回到 AOD。
+    // FrameMotion 的 AnimatorSet 包括三界混合，整组结束前保持转场状态。
+    const val TO_AOD_MS = 530L
+    const val FROM_AOD_MS = OPEN_GEOM_MS + OPEN_GEOM_DELAY
 
     /**
      * AOD 退出的起始延迟（官方 `SceneMotion.prepare`：`if (previous == 0 && !interrupted)
@@ -139,6 +117,17 @@ internal object AliveLiuguang {
 
     /** 采样结果（GL 线程专用，`drawLiuguang` / `blend` 共用）。 */
     private val state = State()
+    // 仅 GL 线程访问。缺帧时 sample 已推进，但屏幕上仍是上一次提交的内容。
+    private val submitted = State()
+    private var hasSubmitted = false
+
+    fun recordSubmitted() {
+        if (!running) return
+        copyState(state, submitted)
+        hasSubmitted = true
+    }
+
+    fun isExpanding() = running && !entering
 
     /**
      * **稳态快照**（2026-11-10）。
@@ -224,6 +213,9 @@ internal object AliveLiuguang {
     /** 当前是否被 mask 冻住（诊断用）。 */
     fun isHolding() = holdAt != 0L && holdCount < MAX_HOLD_FRAMES
 
+    // 仅 GL 线程读取。改道时混合起点可能晚于遮罩开始等待的时刻。
+    fun heldSince(): Long = if (isHolding()) holdAt else 0L
+
     /**
      * 进/出 AOD 时调一次（GL 线程）。
      *
@@ -240,12 +232,14 @@ internal object AliveLiuguang {
      * * 进入：0 → 1（内容框里从起点界的图淡成 AOD 图）；
      * * 退出：1 → 0（内容框里从 AOD 图淡成终点界的图）—— 回锁屏、回桌面都是 0。
      *
-     * AOD 图与锁屏图相同时（「AOD 与锁屏一致」）两边同图，alpha 怎么走都无感。
+     * 共用锁屏原图时相纸仍有独立取景，因此同样走 paired 交叉。
      */
     fun start(enter: Boolean, now: Long, delayMs: Long = 0L, fromDesktop: Boolean = false, geomMs: Long) {
         var pfFrom = 0
         var pfStep = 0
         synchronized(lock) {
+            val reverse = running && enter != entering && (if (enter) fromDesktop else deskEntry)
+            if (reverse && hasSubmitted) copyState(submitted, state)
             deskEntry = enter && fromDesktop
             duration = geomMs
             fromBlur = state.blur
@@ -255,7 +249,7 @@ internal object AliveLiuguang {
             fromY = state.centerY
             fromMicros = state.micros
             fromContent = state.content
-            if (enter && motion == null) {
+            if (enter && motion == null && !reverse) {
                 // 进入时起点必须落成 0：上一次退出后如果停在 1，这一进来就是「AOD 图硬切」
                 state.photoAlpha = 0f
             }
@@ -266,12 +260,12 @@ internal object AliveLiuguang {
             holdAt = 0L
             holdCount = 0
             running = true
-            pfFrom = if (enter) AliveMaskFrames.FRAMES - 1 else AliveMaskFrames.indexOf(fromMicros)
+            pfFrom = AliveMaskFrames.indexOf(fromMicros)
             pfStep = if (enter) -AliveMaskFrames.step else AliveMaskFrames.step
         }
         // 立刻预取起点附近的几帧（方向 = 播放方向）。
         // ⚠️ 放在锁外：`AliveMaskFrames` 自己有锁，别嵌套
-        AliveMaskFrames.prefetch(pfFrom, 8, pfStep)
+        AliveMaskFrames.prefetch(pfFrom, 8, pfStep, newRun = true)
     }
 
     /**
@@ -282,6 +276,7 @@ internal object AliveLiuguang {
      */
     fun snapTo(aod: Boolean, desktop: Boolean = false) = synchronized(lock) {
         running = false
+        hasSubmitted = false
         deskEntry = false
         holdAt = 0L
         holdCount = 0
@@ -347,6 +342,7 @@ internal object AliveLiuguang {
         if (!running) return@synchronized
         val total = duration
         if (now - startAt >= total) {
+            hasSubmitted = false
             applyEnd(entering)
             // 退出终态可能是桌面（照片 alpha 0），applyEnd 只认 AOD/锁屏
             if (!entering) state.photoAlpha = toPhotoAlpha
@@ -400,9 +396,9 @@ internal object AliveLiuguang {
                 val targetAlpha = if (entering) 0f else 1f
                 out.subjectAlpha = if (deskEntry) 0f else fromSubject + (targetAlpha - fromSubject) * pc
             } else {
-                // 几何：进 AOD 带 50ms 延迟；出 AOD 立即开始
-                val geomMs = if (entering) OPEN_GEOM_MS else CLOSE_MS
-                val delay = if (entering) OPEN_GEOM_DELAY else 0L
+                // 几何：从 AOD 展开才带 50ms 延迟，照片交叉和遮罩没有这段额外延迟。
+                val geomMs = if (entering) CLOSE_MS else OPEN_GEOM_MS
+                val delay = if (entering) 0L else OPEN_GEOM_DELAY
                 val pg = GEOM_CURVE.getInterpolation(
                     ((t - delay).toFloat() / geomMs).coerceIn(0f, 1f),
                 )
@@ -416,10 +412,9 @@ internal object AliveLiuguang {
                 out.subjectAlpha = if (deskEntry) 0f else (1f - out.photoAlpha).coerceIn(0f, 1f)
                 out.scale = fromScale + (toScale - fromScale) * pg
                 out.centerY = fromY + (toY - fromY) * pg
-                // 倾角：进 AOD 只用 167ms（很快立起来），出 AOD 跟几何同 450ms
-                val rotMs = if (entering) OPEN_ROT_MS else CLOSE_MS
-                val pr = if (entering) {
-                    ROT_OPEN_CURVE.getInterpolation((t.toFloat() / rotMs).coerceIn(0f, 1f))
+                // 倾角：出 AOD 只用 167ms，进 AOD 跟几何同 450ms
+                val pr = if (!entering) {
+                    ROT_OPEN_CURVE.getInterpolation((t.toFloat() / OPEN_ROT_MS).coerceIn(0f, 1f))
                 } else {
                     pg
                 }
@@ -427,10 +422,9 @@ internal object AliveLiuguang {
                 out.rot = fromRot + (toRot - fromRot) * pr
             }
             // 遮罩时间轴：**线性**（官方槽 6 固定 LINEAR，时长 |Δ|/1000）
-            val maskMs = if (motion != null) {
-                val distance = if (entering) fromMicros else AliveMaskFrames.END_MICROS - fromMicros
-                minOf(distance.coerceAtLeast(1L) / 1000f, duration.toFloat())
-            } else MASK_MS.toFloat()
+            val distance = if (entering) fromMicros else AliveMaskFrames.END_MICROS - fromMicros
+            val maskMs = if (track == null) (distance / 1000L).coerceAtLeast(1L).toFloat()
+                else minOf(distance.coerceAtLeast(1L) / 1000f, duration.toFloat())
             val pm = (t.toFloat() / maskMs).coerceIn(0f, 1f)
             val toMicros = if (entering) 0L else AliveMaskFrames.END_MICROS
             out.micros = (fromMicros + (toMicros - fromMicros) * pm).toLong()
@@ -447,16 +441,18 @@ internal object AliveLiuguang {
     }
 
     /** 把 `state` 抄进 `settled`（`applyEnd` 之后调；调用方必须持锁）。 */
-    private fun syncSettled() {
-        settled.blur = state.blur
-        settled.scale = state.scale
-        settled.rot = state.rot
-        settled.centerY = state.centerY
-        settled.micros = state.micros
-        settled.frame = state.frame
-        settled.content = state.content
-        settled.photoAlpha = state.photoAlpha
-        settled.subjectAlpha = state.subjectAlpha
+    private fun syncSettled() = copyState(state, settled)
+
+    private fun copyState(source: State, dest: State) {
+        dest.blur = source.blur
+        dest.scale = source.scale
+        dest.rot = source.rot
+        dest.centerY = source.centerY
+        dest.micros = source.micros
+        dest.frame = source.frame
+        dest.content = source.content
+        dest.photoAlpha = source.photoAlpha
+        dest.subjectAlpha = source.subjectAlpha
     }
 
     /** 供 `drawScene` 判「当前该不该画留光 AOD 层」。 */

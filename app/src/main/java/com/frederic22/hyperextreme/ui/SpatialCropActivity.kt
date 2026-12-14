@@ -293,7 +293,9 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
     }
 
     // 返回：动过就弹「放弃更改？」，否则直接退出（与 `HomeBgCropActivity` 同一条逻辑）。
+    val doubleTap = remember { CropDoubleTap() }
     val handleBack: () -> Unit = {
+        doubleTap.cancel()
         if (edited) showDiscard = true else onClose()
     }
     // 系统返回键也走这条（左上角返回钮在骨架里，走 `onBack`）。
@@ -318,6 +320,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
         title = "显示区域",
         onBack = handleBack,
         onConfirm = {
+            doubleTap.cancel()
             // 振动在 `GlassIconButtonWithFeedback` 里已经做过一次，这里不再重复。
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
@@ -343,6 +346,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
             Button(
                 onClick = {
                     haptic()
+                    doubleTap.cancel()
                     crop = SpatialCrop.DEFAULT
                 },
                 modifier = Modifier.width(RESET_BUTTON_WIDTH),
@@ -391,9 +395,17 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
                     .fillMaxSize()
                     // key 用 geo：它一变（图 / 画布尺寸就绪）就要重建手势，
                     // 否则闭包捕获的是旧的 null，拖动会直接 return。
+                    .then(doubleTap.modifier(geo, { crop }) { start, box, dx, dy, zoom ->
+                        val g = geo ?: return@modifier
+                        crop = SpatialCrop.clampWith(
+                            start.zoomAt(zoom, dx, dy, box.width.toFloat(), box.height.toFloat()),
+                            g.visibleHalfX, g.visibleHalfY, g.shiftMarginX, g.shiftMarginY,
+                        )
+                    })
                     .pointerInput(geo) {
                         val g = geo ?: return@pointerInput
                         detectTransformGestures { centroid, pan, zoomChange, _ ->
+                            doubleTap.cancel()
                             val w = size.width.toFloat()
                             val h = size.height.toFloat()
                             if (w <= 0f || h <= 0f) return@detectTransformGestures

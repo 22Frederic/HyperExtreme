@@ -68,6 +68,7 @@ internal object WallpaperProcWatch {
         if (started) return
         started = true
         Thread {
+            WallpaperOwner.awaitStartup()
             // 上一次看到的 pid（0 = 还没有基线）
             var generations: LongArray? = null
             var baseline = 0

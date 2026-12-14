@@ -133,6 +133,8 @@ internal fun PreviewCardScaffold(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
     screen: Size? = null,
+    cardAspect: Float? = null,
+    cornerRatio: Float? = null,
     /** 卡片底 → action 区顶的间距。默认 [CARD_ACTION_GAP]，视频裁剪页传 [TRIM_ACTION_GAP]。 */
     actionGap: Dp = CARD_ACTION_GAP,
     /** 底部按钮区（居中）。放在 `cardContent` 之前，让尾随 lambda 归卡片内容。 */
@@ -157,10 +159,11 @@ internal fun PreviewCardScaffold(
     }
 
     val cardWPx = screenSize.width * PREVIEW_CARD_RATIO
-    val cardHPx = screenSize.height * PREVIEW_CARD_RATIO
+    val screenHPx = screenSize.height * PREVIEW_CARD_RATIO
+    val cardHPx = cardAspect?.let { cardWPx / it } ?: screenHPx
     val cardW: Dp = with(density) { cardWPx.toDp() }
     val cardH: Dp = with(density) { cardHPx.toDp() }
-    val radiusPx = rememberCardRadiusPx(cardWPx, screenSize.width.toFloat())
+    val radiusPx = cornerRatio?.let { cardWPx * it } ?: rememberCardRadiusPx(cardWPx, screenSize.width.toFloat())
     val radius: Dp = with(density) { radiusPx.toDp() }
     val shape = remember(radius) { SquircleShape(radius) }
 
@@ -169,6 +172,9 @@ internal fun PreviewCardScaffold(
         // 卡片本身是「整屏视图」，以 `(屏宽/2, 屏高/2)` 为 pivot 缩放 ⇒ 中心永远等于屏幕中心。
         // 所以这里不用 weight 凑，直接算出来。
         val cardTop: Dp = (maxHeight - cardH) / 2
+        // 标题与操作区始终锚定原屏幕框，只有中间的留光取景框变矮。
+        val screenH = with(density) { screenHPx.toDp() }
+        val screenTop = (maxHeight - screenH) / 2
 
         // ── 录制层（背景 + 标题 + 卡片 + 按钮；**不含顶栏**）──
         Box(modifier = Modifier.fillMaxSize()) {
@@ -181,12 +187,12 @@ internal fun PreviewCardScaffold(
                 content = cardContent,
             )
 
-            // 标题：**文字底**贴卡片顶 - 14dp。外层固定 22dp 高、文字底部对齐 ——
+            // 标题：**文字底**贴屏幕框顶 - 14dp。外层固定 22dp 高、文字底部对齐 ——
             // 不靠测量回填（否则第一帧会跳一下），22dp 正好是 title4（18sp）的行高。
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = cardTop - TITLE_CARD_GAP - TITLE_BOX_H)
+                    .offset(y = screenTop - TITLE_CARD_GAP - TITLE_BOX_H)
                     .fillMaxWidth()
                     .height(TITLE_BOX_H),
                 contentAlignment = Alignment.BottomCenter,
@@ -200,11 +206,11 @@ internal fun PreviewCardScaffold(
                 )
             }
 
-            // 底部按钮：**顶端**贴卡片底 + 24dp（恒定，不随屏高变化）。
+            // 底部按钮：**顶端**贴屏幕框底 + 24dp（恒定，不随屏高变化）。
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = cardTop + cardH + actionGap)
+                    .offset(y = screenTop + screenH + actionGap)
                     .fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {

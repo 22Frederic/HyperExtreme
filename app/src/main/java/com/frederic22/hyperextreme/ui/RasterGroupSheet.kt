@@ -56,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1059,7 +1061,18 @@ internal fun RasterGroupSheet(
         // ⚠️ `wrapContentHeight(unbounded = true)` 是必须的：pager 要按子页**自然高度**测量，
         //    否则动态高度会把图片页压扁 —— 完整理由见 `AdaptiveModeHeight` 的注释。
         // ⚠️ `beyondViewportPageCount = 1` 也是必须的：两页都得参与测量，否则视频页的高度测不到。
-        AdaptiveModeHeight(pager = modePager, hImage = hImage, hVideo = hVideo) {
+        AdaptiveModeHeight(
+            pager = modePager,
+            hImage = hImage,
+            hVideo = hVideo,
+            // 只收紧换页绘制边界，保留两页各 12dp 的内边距及原翻页距离。
+            modifier = Modifier.drawWithContent {
+                val inset = 12.dp.roundToPx().toFloat()
+                clipRect(left = inset, right = size.width - inset) {
+                    this@drawWithContent.drawContent()
+                }
+            },
+        ) {
             HorizontalPager(
                 state = modePager,
                 modifier = Modifier

@@ -49,6 +49,8 @@ internal data class AliveItem(
      * 换了样式也不刷新。带上版本号才能真正区分「同一路径下的新内容」。
      */
     val aodVer: Long = 0L,
+    val legacyPaperPreview: Boolean = false,
+    val aodCrop: SpatialCrop.Crop = SpatialCrop.DEFAULT,
     val lockCrop: SpatialCrop.Crop = SpatialCrop.DEFAULT,
     val desktopCrop: SpatialCrop.Crop = SpatialCrop.DEFAULT,
     val desktopBlur: Boolean = false,
@@ -71,7 +73,7 @@ internal data class AliveItem(
     val aodUsesLock: Boolean get() = style != AliveStore.STYLE_LIUGUANG || aodFollowLock
     val effectiveAodSrc: File? get() = if (aodUsesLock) lock else aodSrc
 
-    /** AOD 卡能不能点（只有「留光 + 关一致」才允许给 AOD 单独选图）。 */
+    /** AOD 能不能单独选图（只有「留光 + 关一致」才允许给 AOD 单独选图）。 */
     val aodPickable: Boolean get() = style == AliveStore.STYLE_LIUGUANG && !aodFollowLock
 
     /** 三个槽都空 ⇒ 保存时整组删掉。 */
@@ -87,7 +89,7 @@ internal data class AliveItem(
     val imageVer: String
         get() = listOfNotNull(lock, desktop, aodSrc, aod, lockSubject, lockMask)
             .joinToString("|") { it.name }
-            .plus("|$followLock|$aodFollowLock|$lockCrop|$desktopCrop|$desktopBlur")
+            .plus("|$followLock|$aodFollowLock|$aodCrop|$lockCrop|$desktopCrop|$desktopBlur")
             .hashCode().toUInt().toString(16)
 
     /** 有锁屏图才谈得上渲染（AOD 层与转场均以它为源）。 */
@@ -159,7 +161,7 @@ internal object AliveStore {
 
     fun list(ctx: Context, order: List<String> = emptyList()): List<AliveItem> = runCatching {
         val found = root(ctx).listFiles()
-            ?.mapNotNull { if (it.isDirectory) load(it) else null }
+            ?.mapNotNull { if (it.isDirectory) load(ctx, it) else null }
             ?.filter { it.usable }
             ?.sortedByDescending { it.createdAt }
             ?: emptyList()
@@ -202,7 +204,22 @@ internal object AliveStore {
             AliveCrop.read(meta, "desktopCrop")
         }
 
-    fun load(dir: File): AliveItem? = runCatching {
+    fun readAodCrop(ctx: Context, dir: File, meta: JSONObject): SpatialCrop.Crop {
+        if (meta.has("aodCrop")) return AliveCrop.read(meta, "aodCrop")
+        if (meta.optInt("style") != STYLE_LIUGUANG) return SpatialCrop.DEFAULT
+        val follow = meta.optBoolean("aodFollowLock", true)
+        val source = File(dir, meta.optString(if (follow) "lock" else "aodSrc"))
+        if (!source.isFile || source.parentFile != dir) return SpatialCrop.DEFAULT
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(source.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return SpatialCrop.DEFAULT
+        return AliveCrop.legacyPaperCrop(
+            if (follow) AliveCrop.read(meta, "lockCrop") else SpatialCrop.DEFAULT,
+            AliveCrop.screenSize(ctx), bounds.outWidth.toFloat(), bounds.outHeight.toFloat(),
+        )
+    }
+
+    fun load(ctx: Context, dir: File): AliveItem? = runCatching {
         val meta = File(dir, META)
         if (!meta.isFile) return null
         val o = JSONObject(meta.readText())
@@ -227,6 +244,8 @@ internal object AliveStore {
             style = o.optInt("style", STYLE_QIHANG),
             aodFollowLock = o.optBoolean("aodFollowLock", true),
             aodSrc = slot("aodSrc"),
+            legacyPaperPreview = o.optInt("style") == STYLE_LIUGUANG && !o.has("aodCrop"),
+            aodCrop = readAodCrop(ctx, dir, o),
             lockCrop = AliveCrop.read(o, "lockCrop"),
             desktopCrop = readDesktopCrop(o),
             desktopBlur = o.optBoolean("desktopBlur", false),
@@ -265,6 +284,7 @@ internal object AliveStore {
                 lockSubject = null,
                 lockMask = null,
                 lockCrop = SpatialCrop.DEFAULT,
+                aodCrop = if (item.aodFollowLock) SpatialCrop.DEFAULT else item.aodCrop,
                 desktopCrop = if (item.followLock) SpatialCrop.DEFAULT else item.desktopCrop,
             )
         } else {
@@ -288,6 +308,7 @@ internal object AliveStore {
                 lockSubject = null,
                 lockMask = null,
                 lockCrop = SpatialCrop.DEFAULT,
+                aodCrop = if (item.aodFollowLock) SpatialCrop.DEFAULT else item.aodCrop,
                 desktopCrop = if (item.followLock) SpatialCrop.DEFAULT else item.desktopCrop,
             )
         } else {
@@ -388,6 +409,7 @@ internal object AliveStore {
                     item.lockMask?.let { put("lockMask", it.name) }
                     put("style", item.style)
                     put("aodFollowLock", item.aodFollowLock)
+                    put("aodCrop", JSONArray(AliveCrop.encode(item.aodCrop)))
                     put("lockCrop", JSONArray(AliveCrop.encode(item.lockCrop)))
                     put("desktopCrop", JSONArray(AliveCrop.encode(item.desktopCrop)))
                     put("desktopBlur", item.desktopBlur)
@@ -553,6 +575,7 @@ internal object AliveStore {
                         lockSubject = null,
                         lockMask = null,
                         lockCrop = SpatialCrop.DEFAULT,
+                        aodCrop = if (item.aodFollowLock) SpatialCrop.DEFAULT else item.aodCrop,
                         desktopCrop = if (item.followLock) SpatialCrop.DEFAULT else item.desktopCrop,
                         aod = null,
                     )
@@ -561,7 +584,7 @@ internal object AliveStore {
                 // AOD 源图换了只需重算预览，跟锁屏无关
                 Slot.AOD -> {
                     drop(item.aod)
-                    item.copy(aodSrc = f, aod = null)
+                    item.copy(aodSrc = f, aod = null, aodCrop = SpatialCrop.DEFAULT)
                 }
             }
             item = next
@@ -592,6 +615,7 @@ internal object AliveStore {
                         lockSubject = null,
                         lockMask = null,
                         lockCrop = SpatialCrop.DEFAULT,
+                        aodCrop = if (item.aodFollowLock) SpatialCrop.DEFAULT else item.aodCrop,
                         desktopCrop = if (item.followLock) SpatialCrop.DEFAULT else item.desktopCrop,
                         aod = if (item.aodUsesLock) null else item.aod,
                     )
@@ -599,7 +623,7 @@ internal object AliveStore {
                 Slot.DESKTOP -> item.copy(desktop = null, desktopCrop = SpatialCrop.DEFAULT)
                 Slot.AOD -> {
                     drop(item.aod)
-                    item.copy(aodSrc = null, aod = null)
+                    item.copy(aodSrc = null, aod = null, aodCrop = SpatialCrop.DEFAULT)
                 }
             }
             item = next
@@ -610,7 +634,7 @@ internal object AliveStore {
             item = when (slot) {
                 Slot.LOCK -> item.copy(lockCrop = crop)
                 Slot.DESKTOP -> item.copy(desktopCrop = crop, desktopBlur = desktopBlur)
-                Slot.AOD -> error("AOD 没有独立的显示区域编辑入口")
+                Slot.AOD -> item.copy(aodCrop = crop)
             }
             return item
         }
@@ -634,7 +658,7 @@ internal object AliveStore {
         /** 切「AOD 与锁屏一致」。同样不清 `aod`，理由见 [setStyle]。 */
         fun setAodFollowLock(follow: Boolean): AliveItem {
             if (item.aodFollowLock == follow) return item
-            return item.copy(aodFollowLock = follow).also { item = it }
+            return item.copy(aodFollowLock = follow, aodCrop = SpatialCrop.DEFAULT).also { item = it }
         }
 
         /** AOD 预览：写 `aod.png.draft`，commit 时转正。 */
@@ -698,6 +722,7 @@ internal object AliveStore {
          */
         fun commit() {
             item = item.copy(
+                legacyPaperPreview = false,
                 aod = promote(item.aod),
                 lockSubject = promote(item.lockSubject),
                 lockMask = promote(item.lockMask),
