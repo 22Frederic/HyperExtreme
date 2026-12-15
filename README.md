@@ -46,6 +46,8 @@ HyperExtreme是一款LSPosed美化模块，支持空间壁纸、光栅壁纸、A
 
 对于Alive壁纸与其它功能：都需要Root与LSPosed，只会对HyperOS4适配，**不受理任何HyperOS4以外系统的使用问题**。
 
+**理论上，临时Root也可以使用模块，请自行测试。但在临时Root下使用模块出现的任何问题均不受理。**
+
 **部分用户反馈HyperOS3可以使用部分功能，请自行测试。但模块不为HyperOS3的使用做任何保证，也不受理任何HyperOS3的使用问题。**
 
 ## 使用说明

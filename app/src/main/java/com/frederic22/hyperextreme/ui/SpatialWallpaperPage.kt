@@ -572,7 +572,6 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                 screen = screen,
                 onFocus = { focused = it },
                 onNew = {
-                    haptic()
                     picker.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
@@ -583,10 +582,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                     when {
                         item.id == inUseKey ->
                             Toast.makeText(ctx, "正在应用的图片无法编辑", Toast.LENGTH_SHORT).show()
-                        else -> {
-                            haptic()
-                            cropLauncher.launch(SpatialCropActivity.intent(ctx, item.id))
-                        }
+                        else -> cropLauncher.launch(SpatialCropActivity.intent(ctx, item.id))
                     }
                 },
                 onDelete = { item ->

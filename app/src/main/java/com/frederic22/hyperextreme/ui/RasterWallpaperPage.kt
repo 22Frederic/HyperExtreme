@@ -336,7 +336,6 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
     }
 
     fun openSheet(g: RasterGroup?) {
-        haptic()
         editing = g
         sheetOpen = true
     }
@@ -736,7 +735,10 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                 onClick = {
                     val g = selected
                     when {
-                        g == null -> openSheet(null)
+                        g == null -> {
+                            haptic()
+                            openSheet(null)
+                        }
                         // 服务模式：运行中 = 恢复默认；未运行 = 拿当前这组去跳转系统页。
                         // ⚠️ 不能复用下面的 `g.id == activeId` 早退 —— 服务模式下 id 指针
                         // 可能还指着旧组（用户从系统页换过壁纸），那会变成"点了没反应"。

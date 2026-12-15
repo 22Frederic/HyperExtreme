@@ -377,7 +377,7 @@ void main() {
      * 系数来自对官方 alpha 的最小二乘拟合（14 项→5 阶，MAE 0.9/255），
      * 见 `analyse/alive分析/decorator_compare/gen_decorator.py`。
      */
-    const val LENS_FRAG = """
+    private const val LENS_COMMON = """
 precision highp float;
 varying vec2 vUv;
 
@@ -457,12 +457,67 @@ float decorAlpha(vec2 p) {
     return clamp(a, 0.0, 0.8);
 }
 
+"""
+
+    // 相纸和动态遮罩共用背景的逆变换。纸张局部坐标与锁屏取景均以左上为原点。
+    private const val PAPER_COORDS = """
+uniform float uAspect;
+uniform float uScale;
+uniform vec2 uCenter;
+uniform float uRot;
+uniform float uContent;
+vec2 paperCoord(vec2 uv) {
+    vec2 d = (uv - uCenter) * vec2(1.0, uAspect);
+    float ca = cos(uRot);
+    float sa = sin(uRot);
+    vec2 r = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y);
+    vec2 q = r / uScale + 0.5;
+    return vec2(q.x, 1.0 - q.y);
+}
+vec2 lockCoord(vec2 cq) {
+    return 0.5 + (cq - 0.5) * vec2(uAspect / uContent, 1.0 / uContent);
+}
+"""
+
+    // 启航直接读覆盖率。其余样式的相纸帧保留原有 1-G，主体只额外取一次锁屏深度。
+    const val SUBJECT_FRAG = """
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uFrame;
+#ifdef PAPER_DEPTH
+""" + PAPER_COORDS + """
+uniform sampler2D uDepth;
+uniform bool uPaperFrame;
+#endif
+uniform float uSubjectAlpha;
+uniform float uDim;
+void main() {
+    vec4 frame = texture2D(uFrame, vUv);
+    float coverage = frame.a;
+#ifdef PAPER_DEPTH
+    if (uPaperFrame) {
+        // aodT 经过一次 FBO 翻转；留光独立 AOD 照片的取景不能替代锁屏深度取景。
+        vec2 cq = paperCoord(vec2(vUv.x, 1.0 - vUv.y));
+        vec2 uv = clamp(lockCoord(cq), 0.002, 0.998);
+        coverage = (1.0 - frame.a) * texture2D(uDepth, uv).a;
+    }
+#endif
+    float alpha = coverage * uSubjectAlpha;
+    gl_FragColor = vec4(frame.rgb * (uDim * alpha), alpha);
+}
+"""
+
+    const val LENS_FRAG = LENS_COMMON + """
 void main() {
     vec2 uv = vec2(vUv.x, vUv.y * uAspect);
     vec2 center = vec2(0.5 + uTranslation.x, (0.5 + uTranslation.y) * uAspect);
     float dist = distance(uv, center);
     if (dist > uLensScale) {
+#ifdef ALIVE_DEPTH
+        gl_FragColor = vec4(0.0);
+#else
         gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+#endif
         return;
     }
 
@@ -473,7 +528,8 @@ void main() {
     // 我们的 photoT 方向已经由 copy 的 uFlip 定好（锁屏/桌面直接采样它是正的），
     // 再翻一次球面就上下颠倒了（2026-11-07 真机现象）⇒ 这里不翻。
 
-    vec3 color = texture2D(uPhoto, tuv).rgb;
+    vec4 photo = texture2D(uPhoto, tuv);
+    vec3 color = photo.rgb;
     if (uDecorAlpha > 0.0001) {
         color = increaseSaturation(color, uDecorAlpha * 0.5);
         // ⚠️ **p.y 必须取反**（2026-11-08 真机定量证实）：lens 写进 aodT 之后，
@@ -488,6 +544,9 @@ void main() {
     vec4 dark = applyDarkIfNeed(vec4(color, 1.0), uDarkStrength);
     gl_FragColor = mix(dark, vec4(0.0, 0.0, 0.0, 1.0),
         smoothstep(uLensScale - 0.002, uLensScale, dist));
+#ifdef ALIVE_DEPTH
+    gl_FragColor.a = photo.a * (1.0 - smoothstep(uLensScale - 0.004, uLensScale, dist));
+#endif
 }
 """
 
@@ -524,11 +583,7 @@ uniform sampler2D uMask;
 uniform sampler2D uLauncher;
 /** 官方 `values[7]`（photo alpha）：AOD/锁屏 1.0、桌面 0.0。 */
 uniform float uPhotoAlpha;
-uniform float uAspect;       // 屏高 / 屏宽
-uniform float uScale;        // **mask 720 画布的边长 / 屏宽**（= 官方 PhotoStyle.scale）
-uniform vec2  uCenter;       // quad 中心（pass 内 UV，y 从下往上）
-uniform float uRot;          // 弧度
-uniform float uContent;      // 官方 values[3]：AOD 1.0 / 锁屏-桌面 aspect/2.35
+""" + PAPER_COORDS + """
 /**
  * 纸背偏移（衬纸 R 通道中心 − 内容 G 通道中心，画布比例）。
  *
@@ -548,19 +603,7 @@ const float PAPER_L = 190.0 / 720.0;
 const float PAPER_S = 340.0 / 720.0;
 
 void main() {
-    // 换到「以屏宽为单位」的坐标（x、y 同单位，相纸才是正方形）
-    vec2 p = vec2(vUv.x, vUv.y * uAspect);
-    vec2 c = vec2(uCenter.x, uCenter.y * uAspect);
-    vec2 d = p - c;
-
-    float ca = cos(uRot);
-    float sa = sin(uRot);
-    vec2 r = vec2(ca * d.x + sa * d.y, -sa * d.x + ca * d.y);
-
-    // ⚠️ quad 的整块 = mask 的 **720 画布**（相纸只占中间 340/720）。
-    //    当成「相纸边长」会把相纸放大 720/340 = 2.12 倍，并裁掉衬纸。
-    vec2 quv = r / uScale + 0.5;
-    vec2 muv = vec2(quv.x, 1.0 - quv.y);          // mask 是 top-down
+    vec2 muv = paperCoord(vUv);
     if (muv.x < 0.0 || muv.x > 1.0 || muv.y < 0.0 || muv.y > 1.0) {
         gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
@@ -573,8 +616,8 @@ void main() {
     //    之前拿「相纸局部 + 000 帧的固定内容框」去映射，展开到中间帧时
     //    内容框高度已经变了（300→720），常量框就对不上 ⇒ 画面被拉伸/扭曲。
     //    quad 是正方形（以屏宽为单位），photoT 的 v 方向是屏幕高 ⇒ x 乘 aspect 才等比。
-    vec2 cq = vec2(quv.x, 1.0 - quv.y);
-    vec2 cuv = 0.5 + (cq - 0.5) * vec2(uAspect / uContent, 1.0 / uContent);
+    vec2 cq = muv;
+    vec2 cuv = lockCoord(cq);
     // openalive 的 paired 路径：照片用固定 frame_crop，目标壁纸用动态 contentMatrix。
     // 只由相纸的 modelMatrix 放大一次，G 通道展开只露出原图更多内容。
     vec2 photoUv = uPaperUv.z > 0.0 ? frameUv(cq) : cuv;
@@ -811,7 +854,11 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uTex;
 void main() {
+#ifdef ALIVE_DEPTH
+    gl_FragColor = texture2D(uTex, vUv);
+#else
     gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0);
+#endif
 }
 """
 
@@ -836,19 +883,22 @@ vec2 clampCoord(float x, float y) {
 const int MAX_R = 25;
 
 void main() {
-    vec3 sum = texture2D(uTex, vUv).rgb * uWeights[0];
+    vec4 sum = texture2D(uTex, vUv) * uWeights[0];
     for (int i = 1; i < MAX_R; i++) {
         if (i >= uRadius) { break; }
         float o = uOffsets[i];
         if (uHorizontal) {
-            sum += texture2D(uTex, clampCoord(vUv.x + o * uStepX, vUv.y)).rgb * uWeights[i];
-            sum += texture2D(uTex, clampCoord(vUv.x - o * uStepX, vUv.y)).rgb * uWeights[i];
+            sum += texture2D(uTex, clampCoord(vUv.x + o * uStepX, vUv.y)) * uWeights[i];
+            sum += texture2D(uTex, clampCoord(vUv.x - o * uStepX, vUv.y)) * uWeights[i];
         } else {
-            sum += texture2D(uTex, clampCoord(vUv.x, vUv.y + o * uStepY)).rgb * uWeights[i];
-            sum += texture2D(uTex, clampCoord(vUv.x, vUv.y - o * uStepY)).rgb * uWeights[i];
+            sum += texture2D(uTex, clampCoord(vUv.x, vUv.y + o * uStepY)) * uWeights[i];
+            sum += texture2D(uTex, clampCoord(vUv.x, vUv.y - o * uStepY)) * uWeights[i];
         }
     }
-    gl_FragColor = vec4(sum, 1.0);
+#ifndef ALIVE_DEPTH
+    sum.a = 1.0;
+#endif
+    gl_FragColor = sum;
 }
 """
 
@@ -858,7 +908,11 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uTex;
 void main() {
+#ifdef ALIVE_DEPTH
+    gl_FragColor = texture2D(uTex, vUv);
+#else
     gl_FragColor = vec4(texture2D(uTex, vUv).rgb, 1.0);
+#endif
 }
 """
 }

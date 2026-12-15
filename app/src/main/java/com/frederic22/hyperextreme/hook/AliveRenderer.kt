@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import java.util.concurrent.atomic.AtomicLong
 import android.graphics.BitmapFactory
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -169,13 +171,38 @@ internal object AliveRenderer {
         val sc: android.view.SurfaceControl,
         val surface: Surface,
         var eglSurface: EGLSurface? = null,
-    )
+    ) {
+        var staticDeskGeneration = -1L
+    }
 
     private val wallpaperLayers = WallpaperLayerCleanup("ALIVE")
     private val mounts = ArrayList<Mount>(2)
     private var display: EGLDisplay? = null
     private var context: EGLContext? = null
     private var eglConfig: EGLConfig? = null
+
+    // 只在 Alive GL 线程维护，所有样式共享窗口绑定缓存。
+    private var boundWindow: EGLSurface? = null
+
+    private fun bindWindow(target: EGLSurface, windowName: String): Boolean {
+        if (boundWindow === target) return true
+        val d = display ?: return false
+        val c = context ?: return false
+        boundWindow = null
+        if (!EGL14.eglMakeCurrent(d, target, target, c)) {
+            HookRuntime.log("$TAG eglMakeCurrent 失败 $windowName err=${EGL14.eglGetError()}")
+            return false
+        }
+        boundWindow = target
+        return true
+    }
+
+    private fun bindMount(m: Mount): Boolean {
+        val target = m.eglSurface ?: return false
+        if (bindWindow(target, if (m.locked) "锁屏" else "桌面")) return true
+        swapErr++
+        return false
+    }
     private var sharedLeash = false
 
     /**
@@ -262,7 +289,7 @@ internal object AliveRenderer {
     private var maskTex = 0
     /** 已经传上去的帧号（-1 = 还没传）。 */
     private var maskFrame = -1
-    /** 息屏样式：0 启航 / 1 留光 / 2 星月（来自 `AliveFlag.PROP_STYLE`）。 */
+    /** 息屏样式：启航、留光、星月、轻启、山脉、银河（来自 `AliveFlag.PROP_STYLE`）。 */
     private var aodStyle = 0
     private val motion get() = AliveMaskFrames.Sequence.forStyle(aodStyle).motion
     private val dynamicMask get() = motion != null
@@ -331,29 +358,8 @@ internal object AliveRenderer {
      */
     private var subjectAlpha = 1f
 
-    /**
-     * 主体层几何的锁（2026-11-10）。
-     *
-     * 启航的主体 View 现在也在 `onDraw` 里现场采样（与留光同一个数据流），
-     * 而 `startAt / fromState / targetState / tracks / lens` 是 GL 线程每帧原地改的。
-     * 临界区只有十几个 float + 两次状态拷贝，每帧每侧各一次。
-     */
+    // 保护转场状态与遮罩等待期间的时间修正。
     private val subjLock = Any()
-
-    /**
-     * 主体层的采样结果（GL 线程写不进来，View 每帧填一次）。
-     *
-     * 启航没有 `AliveLiuguang` 那样的纯函数轨道 —— 它的几何是「转场插值 + AOD 自转」，
-     * 所以采样搬进渲染器（[sampleSubject]），View 只负责在绘制那一刻调一次。
-     */
-    internal class SubjectSample {
-        val lens = AliveGlCore.LensState()
-        val matrix = FloatArray(16)
-        var alpha = 1f
-        var w = 0
-        var h = 0
-    }
-
 
     /** AOD 首帧诊断只打一次（每次进 AOD 复位）。 */
     private var aodDiagLogged = false
@@ -382,6 +388,7 @@ internal object AliveRenderer {
     private val DESK_RATIO = floatArrayOf(0f, 0f, 1f)
 
     private var lastTickAt = 0L
+    private var lastSampleNs = 0L
 
     @Volatile
     private var aodActive = false
@@ -529,7 +536,7 @@ internal object AliveRenderer {
         if (maskStyle) {
             AliveMaskFrames.resetStats()
             AliveMaskFrames.prefetch(0, 4, AliveMaskFrames.step)
-            // 另一端（060 = 铺满）也要常驻：锁屏态的主体裁切框就是从它量的。
+            // 铺满端也要常驻，避免展开动画最后一帧等待遮罩。
             // 不预取的话，AOD → 锁屏时 060 可能还没解出来，主体会先用 000 的小框
             // （2026-11-09 用户报「锁屏时主体只显示到框内」）。
             AliveMaskFrames.prefetch(AliveMaskFrames.FRAMES - 1, 4, -AliveMaskFrames.step)
@@ -597,14 +604,16 @@ internal object AliveRenderer {
             mounts.add(Mount(locked, sc, surface, es))
         }
         check(mounts.isNotEmpty()) { "没有可挂载的目标（scope=$scope）" }
-        check(EGL14.eglMakeCurrent(display, mounts[0].eglSurface, mounts[0].eglSurface, context)) {
+        check(bindMount(mounts[0])) {
             "eglMakeCurrent 失败"
         }
 
         // 四、程序 / 靶 / 纹理 / quad
         copyProg = buildProgram(AliveGlCore.VERT, AliveGlCore.COPY_FRAG)
-        lensProg = buildProgram(AliveGlCore.VERT, AliveGlCore.LENS_FRAG)
-        // 留光只在 `style == 1` 时用；建不出来不致命（会回落到球）
+        // 模糊链同时传递锁屏深度，预览不定义此宏。
+        val depthDefine = "#define ALIVE_DEPTH 1\n"
+        lensProg = buildProgram(AliveGlCore.VERT, depthDefine + AliveGlCore.LENS_FRAG)
+        // 留光与四种动态遮罩共用相纸 pass，编译失败时沿用球形回退。
         liuguangProg = buildProgram(AliveGlCore.VERT, AliveGlCore.LIUGUANG_FRAG)
         // ⚠️ **两个样式两份独立的 blend shader**（2026-11-09 用户要求「两个样式的分支务必做清楚」）：
         //    启航照 fork2 `common_blend`、留光照 openalive `chromakey_blend`，
@@ -618,9 +627,9 @@ internal object AliveRenderer {
                 AliveGlCore.BLEND_FRAG_QIHANG
             },
         )
-        downProg = buildProgram(AliveGlCore.VERT, AliveGlCore.BLUR_DOWN_FRAG)
-        gaussProg = buildProgram(AliveGlCore.VERT, AliveGlCore.BLUR_GAUSS_FRAG)
-        upProg = buildProgram(AliveGlCore.VERT, AliveGlCore.BLUR_UP_FRAG)
+        downProg = buildProgram(AliveGlCore.VERT, depthDefine + AliveGlCore.BLUR_DOWN_FRAG)
+        gaussProg = buildProgram(AliveGlCore.VERT, depthDefine + AliveGlCore.BLUR_GAUSS_FRAG)
+        upProg = buildProgram(AliveGlCore.VERT, depthDefine + AliveGlCore.BLUR_UP_FRAG)
         check(
             lensProg != 0 && blendProg != 0 && copyProg != 0 &&
                 downProg != 0 && gaussProg != 0 && upProg != 0,
@@ -679,6 +688,7 @@ internal object AliveRenderer {
         dim = 1f
         currentAlpha = 1f
         lastTickAt = 0L
+        lastSampleNs = 0L
         animating = false
         aodActive = false
         swapLock = 0; swapDesk = 0; swapErr = 0; slowLogged = 0
@@ -808,6 +818,7 @@ internal object AliveRenderer {
                 continue
             }
             runCatching {
+                m.staticDeskGeneration = -1L
                 reparent.invoke(tx, m.sc, leash)
                 show.invoke(tx, m.sc)
                 kept.add(m)
@@ -823,6 +834,9 @@ internal object AliveRenderer {
 
         if (kept.size != mounts.size && kept.isNotEmpty()) {
             val drop = mounts.filter { it !in kept }
+            if (drop.any { it.eglSurface === boundWindow }) {
+                check(bindMount(kept.first())) { "移除旧挂载前无法切换 EGL 窗口" }
+            }
             wallpaperLayers.discard(drop.map { it.sc })
             runCatching {
                 for (m in drop) {
@@ -898,7 +912,7 @@ internal object AliveRenderer {
      * 上限只有 25~30fps —— 这就是「怎么看都不到 60」的全部原因。
      * fork 的注释写得很直白：`An extra 17ms sleep after eglSwapBuffers can miss the next vsync`。
      */
-    private val frameCallback = Choreographer.FrameCallback {
+    private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
         framePosted = false
         try {
             if (runningKey == null) return@FrameCallback
@@ -906,15 +920,28 @@ internal object AliveRenderer {
             // ⚠️ 桌面态 / 解锁双画（mirrorToDesk）期间**不能停** —— 那时桌面份还要画
             // （2026-11-14 判据重做：以前是无条件 return，桌面上 Alive 也跟着不动）。
             if (musicYield && !mirrorToDesk && activeMountIsLocked()) return@FrameCallback
-            val now = SystemClock.elapsedRealtime()
-            val dtSec = if (lastTickAt == 0L) 0f else (now - lastTickAt) / 1000f
-            lastTickAt = now
+            // VSYNC 与 nanoTime 同源，动画起点使用含休眠时间的 elapsedRealtime。
+            // 每帧只换算本次回调延迟，不跨灭屏缓存两种时钟的差值。
+            val useVsync = animating || ratioDur > 0L
+            val elapsedNs = SystemClock.elapsedRealtimeNanos()
+            val lagNs = if (useVsync) (System.nanoTime() - frameTimeNanos).coerceAtLeast(0L) else 0L
+            val sampleNs = if (useVsync) {
+                val startNs = if (animating) animStart * 1_000_000L else 0L
+                (elapsedNs - lagNs).coerceAtLeast(maxOf(lastSampleNs, startNs))
+            } else elapsedNs
+            lastSampleNs = sampleNs
+            val now = sampleNs / 1_000_000L
+            val fraction = if (useVsync) (sampleNs % 1_000_000L) / 1_000_000f else 0f
+            // 自转继续使用真实经过时间，维持 AOD 稳态原有策略。
+            val tick = elapsedNs / 1_000_000L
+            val dtSec = if (lastTickAt == 0L) 0f else (tick - lastTickAt) / 1000f
+            lastTickAt = tick
             // 遮罩缺帧时暂停混合和几何，仍按 vsync 重试上传。
-            if (!maskStyle || !AliveLiuguang.isHolding()) advance(dtSec, now)
+            if (!maskStyle || !AliveLiuguang.isHolding()) advance(dtSec, now, fraction)
             if (dirty || animating || (aodActive && mode == 0 && lens.speed > 0.001f) ||
                 AliveLiuguang.isHolding()
             ) {
-                drawAllFrames()
+                drawAllFrames(now)
                 dirty = false
             }
             if (keepTicking()) scheduleFrame()
@@ -981,55 +1008,8 @@ internal object AliveRenderer {
      * 只按缩放进度淡出 ⇒ 从桌面进 AOD 时那一层被系统抬起来，主体会「凭空冒出来再淡掉」。
      * 桌面态没有可以对齐的几何，整段恒 0 才是对的。
      */
-    /**
-     * 采样「这一时刻」的主体层几何（**任意线程**，2026-11-10）。
-     *
-     * 与 `advance()` 的转场分支**同一套公式**（`fromState → targetState`，按 `tracks` 插值），
-     * 只是不写回 `lens`。AOD 稳态的自转是逐帧累加的（不可反推），那时主体 alpha 恒 0、
-     * 根本看不见，所以直接拷当前 `lens` 即可。
-     *
-     * @param withMatrix 是否需要 `photoMatrix`（`invalidateSphere` 只要脏区，省一次矩阵）
-     */
-    internal fun sampleSubject(now: Long, out: SubjectSample, withMatrix: Boolean = true) {
-        synchronized(subjLock) {
-            val tr = tracks
-            if (animating && tr != null) {
-                val elapsed = (now - animStart).toFloat()
-                for (i in 0 until 10) {
-                    val to = targetOf(i)
-                    if (to.isNaN()) {
-                        // AOD 的 angle 不插值 ⇒ 沿用当前值
-                        writeTo(out.lens, i, readLens(i))
-                        continue
-                    }
-                    val tk = tr[i]
-                    val t = if (tk.ms <= 0L) 1f else (elapsed / tk.ms).coerceIn(0f, 1f)
-                    val e = tk.curve?.at(t) ?: AliveGlCore.DefaultCurve.at(t)
-                    val from = fromOf(i)
-                    writeTo(out.lens, i, from + (to - from) * e)
-                }
-            } else {
-                lens.copyInto(out.lens)
-            }
-            out.alpha = subjectAlphaFor(out.lens.scale)
-            out.w = screenW
-            out.h = screenH
-        }
-        if (withMatrix) photoMatrix(out.w.toFloat(), out.h.toFloat(), out.lens, out.matrix)
-    }
-
-    /** 把 `value` 写进任意 [AliveGlCore.LensState]（下标口径与 `readLens` 一致）。 */
-    private fun writeTo(s: AliveGlCore.LensState, i: Int, value: Float) {
-        when (i) {
-            0 -> s.blur = value; 1 -> s.scale = value; 2 -> s.distortion = value
-            3 -> s.decorAlpha = value; 4 -> s.decorAngle = value; 5 -> s.x = value
-            6 -> s.y = value; 7 -> s.speed = value; 8 -> s.ripple = value
-            else -> s.angle = value
-        }
-    }
-
     private fun computeSubjectAlpha(now: Long): Float {
-        // 留光：轨道已经算好了（含「桌面 → AOD 整段 0」的特例），这里只给诊断用
+        // 留光：轨道已经算好了（含「桌面 → AOD 整段 0」的特例），与背景共用采样时钟
         if (maskStyle) {
             if (mode == 2) return 0f
             return AliveLiuguang.sample(now).subjectAlpha
@@ -1037,7 +1017,7 @@ internal object AliveRenderer {
         return subjectAlphaFor(lens.scale)
     }
 
-    /** 主体 alpha 的**纯函数版**（GL 与 View 共用，同一个 `scale` 给同一个结果）。 */
+    /** 主体 alpha 的**纯函数版**（同一个 `scale` 给同一个结果）。 */
     private fun subjectAlphaFor(scale: Float): Float {
         // 从桌面进 AOD：整段都不出现（转场结束后 `animating=false` 已在下面落到 0，这里管的是过程）
         if (mode == 0 && (aodFromDesktop || prevMode == 2)) return 0f
@@ -1057,10 +1037,10 @@ internal object AliveRenderer {
         }
     }
 
-    private fun advance(dtSec: Float, now: Long) = synchronized(subjLock) {
+    private fun advance(dtSec: Float, now: Long, fraction: Float) = synchronized(subjLock) {
         // 转场插值
         if (animating) {
-            val elapsed = (now - animStart).toFloat()
+            val elapsed = (now - animStart).toFloat() + fraction
             val tr = tracks
             if (tr != null) {
                 for (i in 0 until 10) {
@@ -1086,7 +1066,7 @@ internal object AliveRenderer {
         }
         // 三界比例
         if (ratioDur > 0L) {
-            val raw = ((now - ratioStart).toFloat() / ratioDur).coerceIn(0f, 1f)
+            val raw = (((now - ratioStart).toFloat() + fraction) / ratioDur).coerceIn(0f, 1f)
             val t = if (ratioEase) AliveGlCore.EASE_BLEND.at(raw) else raw
             for (i in 0 until 3) ratio[i] = ratioFrom[i] + (ratioTo[i] - ratioFrom[i]) * t
             dirty = true
@@ -2401,18 +2381,18 @@ internal object AliveRenderer {
      * 观感就是「锁屏壁纸中间闪一下」（用户 2026-11-08 报的第三条）。
      * 砍掉不可见那份后，交叉能稳定出帧。
      */
-    private fun drawAllFrames() {
+    private fun drawAllFrames(now: Long = SystemClock.elapsedRealtime()) {
         if (mirrorToDesk) {
             // 快速反向时入场镜像尚未结束，不让完整桌面覆盖刚提交的预热帧。
             if (aodActive && mode == 0 && prewarmedGeneration == transitionGeneration) {
-                drawEveryMount(forceLockScene = true)
+                drawEveryMount(forceLockScene = true, now = now)
                 return
             }
             // **解锁转场：两份都画、内容完全一致**（2026-11-14 用户定）。
             // 解锁那一下系统会让锁屏 / 桌面两条 leash **同时可见一小段**，
             // 只画可见那份的话，另一份停在上一帧（AOD 球 / 旧图）⇒ 看起来就是「漏壁纸」。
             // 两份用同一份 `lens` / `ratio`（`drawScene` 只读状态、不随时间推进）⇒ 严格同步。
-            val submitted = drawEveryMount()
+            val submitted = drawEveryMount(now = now)
             if (submitted && unlocking && !sharedLeash && deskAlpha < 0.999f) {
                 applyAlpha(deskScs(), 1f)
             }
@@ -2420,7 +2400,7 @@ internal object AliveRenderer {
         }
         if (syncDeskAfterAodExit && !aodActive && mode == 1) {
             // 即使系统已经切到桌面 leash，也让两份沿同一时钟完成展开。
-            val submitted = drawEveryMount(forceLockScene = true)
+            val submitted = drawEveryMount(forceLockScene = true, now = now)
             if (submitted && !animating && ratioDur == 0L && !AliveLiuguang.isRunning()) {
                 syncDeskAfterAodExit = false
             }
@@ -2428,11 +2408,12 @@ internal object AliveRenderer {
         }
         val wantLocked = activeMountIsLocked()
         val drawAll = mounts.none { it.locked == wantLocked }
-        for (m in mounts) if (drawAll || m.locked == wantLocked) drawMount(m)
+        for (m in mounts) if (drawAll || m.locked == wantLocked) drawMount(m, now = now)
     }
 
-    private fun drawEveryMount(forceLockScene: Boolean = false): Boolean {
-        val now = SystemClock.elapsedRealtime()
+    private fun drawEveryMount(
+        forceLockScene: Boolean = false, now: Long = SystemClock.elapsedRealtime(),
+    ): Boolean {
         var submitted = mounts.isNotEmpty()
         val sameScene = forceLockScene || (mirrorToDesk && !aodActive)
         var reuseAod = false
@@ -2527,6 +2508,185 @@ internal object AliveRenderer {
         )
     }
 
+    // 六款景深使用同一个 GL 线程和上下文，透明窗口直接采样锁屏或镜头渲染结果。
+    private class SubjectOutput(
+        val token: SurfaceTexture, val window: EGLSurface, val submitted: AtomicLong,
+    ) {
+        var width = 0
+        var height = 0
+        var visible = false
+        var depthReady = false
+        var cleared = false
+        var firstFrame = true
+    }
+
+    private var subjectOutput: SubjectOutput? = null
+    private var subjectProgram: Uni? = null
+
+    // 相纸帧保存已绘制的参数，供 Surface 重建或可见性变化时重发，不再采样动画。
+    private var paperFrame = false
+    private var paperDepth = 0
+    private var paperScale = 1f
+    private var paperCenter = 0.5f
+    private var paperRotation = 0f
+    private var paperContent = 1f
+
+    private fun bindPaperGeometry(u: Uni) {
+        GLES20.glUniform1f(u.at("uAspect"), screenH.toFloat() / screenW)
+        GLES20.glUniform1f(u.at("uScale"), paperScale)
+        GLES20.glUniform2f(u.at("uCenter"), 0.5f, paperCenter)
+        GLES20.glUniform1f(u.at("uRot"), paperRotation)
+        GLES20.glUniform1f(u.at("uContent"), paperContent)
+    }
+
+    fun updateSubjectOutput(
+        key: String, token: SurfaceTexture, submitted: AtomicLong, bitmap: Bitmap?, width: Int, height: Int, visible: Boolean,
+    ) {
+        handler?.post {
+            if (runningKey != key || token.isReleased) return@post
+            val d = display ?: return@post
+            val config = eglConfig ?: return@post
+            if (width <= 0 || height <= 0) return@post
+            runCatching {
+                val output = subjectOutput?.takeIf { it.token === token } ?: run {
+                    dropSubjectOutput()
+                    val native = Surface(token)
+                    val es = try {
+                        EGL14.eglCreateWindowSurface(d, config, native, intArrayOf(EGL14.EGL_NONE), 0)
+                    } finally {
+                        native.release()
+                    }
+                    check(es != null && es != EGL14.EGL_NO_SURFACE) { "eglCreateWindowSurface: ${EGL14.eglGetError()}" }
+                    SubjectOutput(token, es, submitted).also { subjectOutput = it }
+                }
+                output.width = width
+                output.height = height
+                output.visible = visible
+                if (bitmap != null && !output.depthReady) {
+                    mergeSubjectAlpha(bitmap)
+                    output.depthReady = true
+                    // 主体异步到达时锁屏可能已经停笔，重新生成包含新 Alpha 的镜头帧。
+                    forceDraw()
+                    return@post
+                }
+                drawSubjectOutput()
+            }.onFailure {
+                HookRuntime.log("$TAG 样式=$aodStyle 主体 EGL 初始化失败：$it")
+                dropSubjectOutput()
+            }
+        }
+    }
+
+    fun releaseSubjectOutput(token: SurfaceTexture) {
+        if (handler?.post {
+                if (subjectOutput?.token === token) dropSubjectOutput()
+                token.release()
+            } != true) token.release()
+    }
+
+    private fun dropSubjectOutput() {
+        val output = subjectOutput ?: return
+        subjectOutput = null
+        if (boundWindow === output.window) {
+            boundWindow = null
+            mounts.firstOrNull()?.let { bindMount(it) }
+        }
+        display?.let { EGL14.eglDestroySurface(it, output.window) }
+    }
+
+    // 两张图已按同一锁屏取景渲染到屏幕尺寸。沿用 copyTo 的 Y 翻转，只写 Alpha。
+    private fun mergeSubjectAlpha(mask: Bitmap) {
+        val target = checkNotNull(photoT)
+        check(mask.config == Bitmap.Config.ALPHA_8)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        val tex = uploadBitmap(mask, mipmap = false)
+        try {
+            check(tex != 0 && GLES20.glGetError() == GLES20.GL_NO_ERROR) { "主体遮罩上传失败" }
+            GLES20.glColorMask(false, false, false, true)
+            copyTo(target, tex, screenW.toFloat() / screenH)
+            check(GLES20.glGetError() == GLES20.GL_NO_ERROR) { "主体 Alpha 写入失败" }
+        } finally {
+            GLES20.glColorMask(true, true, true, true)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glDeleteTextures(1, intArrayOf(tex), 0)
+        }
+        mipmapTarget(target)
+        blurCacheKey = Float.NaN
+        readyAodGeneration = -1L
+        HookRuntime.log("$TAG 样式=$aodStyle 主体 Alpha 已合入 photoT ${mask.width}×${mask.height}")
+    }
+
+    private fun drawSubjectOutput(restore: Boolean = true) {
+        val output = subjectOutput ?: return
+        val d = display ?: return
+        val clear = !output.visible || !output.depthReady || subjectAlpha <= 0.002f
+        if (clear && output.cleared) return
+        val previous = boundWindow
+        runCatching {
+            check(bindWindow(output.window, "主体")) { "主体窗口绑定失败" }
+            try {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, output.width, output.height)
+                if (clear) {
+                    GLES20.glClearColor(0f, 0f, 0f, 0f)
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                } else {
+                    drawSubjectTexture()
+                    if (output.firstFrame) {
+                        val error = GLES20.glGetError()
+                        if (error != GLES20.GL_NO_ERROR) HookRuntime.log("$TAG 样式=$aodStyle 主体首帧 GL 错误：$error")
+                    }
+                }
+                check(EGL14.eglSwapBuffers(d, output.window)) { "swap: ${EGL14.eglGetError()}" }
+                // 包括最后一次清空。只发布序号，绝不等待主线程。
+                output.submitted.incrementAndGet()
+                output.cleared = clear
+                if (!clear && output.firstFrame) {
+                    output.firstFrame = false
+                    HookRuntime.log("$TAG 样式=$aodStyle 主体 EGL 首帧已提交 ${output.width}×${output.height}")
+                }
+            } finally {
+                // 独立可见性刷新需要恢复。正常帧由紧接着的背景合成直接接管窗口。
+                if (restore && previous != null) {
+                    check(bindWindow(previous, "恢复背景")) { "恢复背景 EGL 失败" }
+                }
+            }
+        }.onFailure {
+            HookRuntime.log("$TAG 样式=$aodStyle 主体 EGL 绘制失败：$it")
+            dropSubjectOutput()
+        }
+    }
+
+    private fun drawSubjectTexture() {
+        val u = subjectProgram ?: Uni(buildProgram(
+            AliveGlCore.VERT,
+            if (maskStyle) "#define PAPER_DEPTH 1\n" + AliveGlCore.SUBJECT_FRAG else AliveGlCore.SUBJECT_FRAG,
+        ))
+            .also {
+                check(it.prog != 0) { "样式=$aodStyle 主体着色器编译或链接失败" }
+                subjectProgram = it
+            }
+        useProgram(u.prog, u, quad)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        // 对齐两套 blend 的锁屏 / AOD 分支。解锁仍由主体 View 独立淡出。
+        val useLens = ratio[0] >= 0.000001f && ratio[1] <= 0.999999f && ratio[2] <= 0.999999f
+        val frame = checkNotNull(if (useLens) aodT else photoT)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, frame.tex)
+        GLES20.glUniform1i(u.at("uFrame"), 0)
+        if (maskStyle) {
+            val paper = useLens && paperFrame
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (paper) paperDepth else frame.tex)
+            GLES20.glUniform1i(u.at("uDepth"), 1)
+            GLES20.glUniform1i(u.at("uPaperFrame"), if (paper) 1 else 0)
+            if (paper) bindPaperGeometry(u)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        }
+        GLES20.glUniform1f(u.at("uDim"), dim)
+        GLES20.glUniform1f(u.at("uSubjectAlpha"), subjectAlpha.coerceIn(0f, 1f))
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+    }
+
     /**
      * 主体 View 刚重建（`AliveOverlay.attach`）：让渲染器立刻补画一帧。
      *
@@ -2572,14 +2732,17 @@ internal object AliveRenderer {
     ): Boolean {
         if (!wallpaperLayers.acceptingLayers) return false
         val d = display ?: return false
-        val c = context ?: return false
         val es = m.eglSurface ?: return false
+        // 进 AOD 时桌面份始终是 deskState + DESK_RATIO。保留已提交的全屏
+        // buffer 和可见性，只跳过同一轮的重复提交。强制镜像、解锁预热仍正常写入。
+        val staticDesk = !m.locked && !forceLockScene && !forceDesk && !reuseAod &&
+            mirrorToDesk && aodActive && mode == 0 &&
+            !sharedLeash && !unlocking && !needCopy
+        if (staticDesk && m.staticDeskGeneration == transitionGeneration) return true
+        m.staticDeskGeneration = -1L
         val t0 = SystemClock.elapsedRealtime()
-        if (!EGL14.eglMakeCurrent(d, es, es, c)) {
-            swapErr++
-            HookRuntime.log("$TAG eglMakeCurrent 失败（locked=${m.locked}）")
-            return false
-        }
+        // 只要上下文仍有有效窗口，共享离屏计算无需先切换到锁屏窗口。
+        if (boundWindow == null && !bindMount(m)) return false
         // 留光的遮罩没就绪 ⇒ **整帧不提交**（Surface 停在上一次的完整画面）。
         // 与官方 `MaskFrames.upload()==false` 时 `return` 一致：几何与遮罩共用一个采样。
         // 双画期间（解锁转场）桌面份也要走**锁屏份那套内容**（同一 lens / ratio），
@@ -2599,8 +2762,9 @@ internal object AliveRenderer {
         }
         val preparingAod = asLocked && !reuseAod && aodActive && mode == 0
         if (preparingAod) readyAodGeneration = -1L
-        if (!drawScene(asLocked, now, reuseAod)) return false
+        if (!drawScene(m, asLocked, now, reuseAod)) return false
         val submitted = EGL14.eglSwapBuffers(d, es)
+        if (staticDesk && submitted) m.staticDeskGeneration = transitionGeneration
         if (preparingAod && submitted) readyAodGeneration = transitionGeneration
         if (submitted && asLocked && maskStyle && !reuseAod) AliveLiuguang.recordSubmitted()
         if (submitted) {
@@ -2712,16 +2876,13 @@ internal object AliveRenderer {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTex)
         GLES20.glUniform1i(uni.at("uLauncher"), 2)
 
-        val aspect = screenH.toFloat() / screenW
-        GLES20.glUniform1f(uni.at("uAspect"), aspect)
-        GLES20.glUniform1f(uni.at("uScale"), st.scale)
-        // ⚠️ pass 内的 y 与屏幕相反（写进 aodT 会翻一次）⇒ 屏幕 0.335 → 这里 0.665
-        GLES20.glUniform2f(uni.at("uCenter"), 0.5f, 1f - st.centerY)
-        // ⚠️ 取反：着色器里的旋转矩阵是「把屏幕点转进相纸局部」的逆变换，
-        //    传 st.rot（−5°）真机出来是**顺时针**（2026-11-09 截图确认）⇒ 传 −st.rot。
-        GLES20.glUniform1f(uni.at("uRot"), Math.toRadians(-st.rot.toDouble()).toFloat())
-        // 官方 values[3]（contentScale）：AOD 1.0 / 锁屏-桌面 aspect/2.35
-        GLES20.glUniform1f(uni.at("uContent"), st.content)
+        // 动态遮罩共用带模糊的锁屏 Alpha。留光的独立 AOD 照片没有锁屏深度。
+        paperDepth = if (dynamicMask) contentTex else checkNotNull(photoT).tex
+        paperScale = st.scale
+        paperCenter = 1f - st.centerY
+        paperRotation = Math.toRadians(-st.rot.toDouble()).toFloat()
+        paperContent = st.content
+        bindPaperGeometry(uni)
         // 纸背偏移（衬纸中心 − 内容中心，画布比例）：
         // 衬纸在画布上比内容框右移 47/720，不减掉的话采样坐标会掉到负数，
         // 被 `clamp` 压成一条边缘列 —— 真机就是「下层相卡全是横条纹」。
@@ -2791,7 +2952,7 @@ internal object AliveRenderer {
      * @return `false` = 这一帧不该提交（留光的遮罩还没解出来），调用方**不要 swap** ——
      *   让 Surface 停在上一次的完整画面上，等遮罩好了再一起出。
      */
-    private fun drawScene(locked: Boolean, now: Long, reuseAod: Boolean): Boolean {
+    private fun drawScene(mount: Mount, locked: Boolean, now: Long, reuseAod: Boolean): Boolean {
         val p = photoT ?: return false
         val a = aodT ?: return false
         val d = deskT
@@ -2824,34 +2985,7 @@ internal object AliveRenderer {
 
         if (!reuseAod) subjectAlpha = computeSubjectAlpha(now)
 
-        // 1.5 锁屏景深主体跟随（2026-11-08）：**整套 lens 几何**传下去 ——
-        //     主体要用和背景球同源的桶形畸变 + 圆形裁切，只传 scale 只能均匀缩放
-        //     （真机表现就是「主体只会缩小消失，不参与变形」）。
-        //     只在锁屏份推（桌面份不该有主体）。
-        if (locked && !reuseAod) {
-            if (maskStyle) {
-                // 留光（2026-11-10 改）：**只 poke，不推值**。
-                //
-                // 推值的问题：主体画的是「GL 这一帧算好的状态」，但它要晚 1~2 帧才上屏
-                // ⇒ 相对背景恒差 1~2 帧。留光出 AOD 是 450ms 内位移 0.165 屏高 + 缩放
-                // 3.3 倍，一帧就是 ~16px 的错位（用户：「像两个层」）。
-                //
-                // 空间的渲染压力更大却能完全对齐，因为它在 `onDraw` 里读**实时姿态**：
-                // 主体与背景各自的「采样 → 上屏」都是 1 帧，相位差抵消；掉帧时
-                // 主体直接跳到最新状态（自愈），而不是重放旧值（累积滞后）。
-                //
-                // 这里只让 View 重绘，几何 / alpha / 遮罩由 `SubjectView.onDraw` 现场采样
-                // （`AliveLiuguang.sampleInto` + `AliveMaskFrames.peekGray`）。
-                // 帧循环静止时不会走到这里 ⇒ 稳态不重绘。
-                AliveOverlay.onPaperFrame()
-            } else {
-                // 启航（2026-11-10）：**同样只 poke，不推值**。
-                // 几何/alpha/`photoMatrix` 由 View 在 `onDraw` 里调
-                // `AliveRenderer.sampleSubject(now)` 现取 —— 与留光同一套数据流，
-                // 采样→上屏都是 1 帧，主体和球才真正同相。
-                AliveOverlay.onQihangFrame()
-            }
-        }
+        if (locked && !reuseAod) AliveOverlay.onSubjectFrame()
 
         // 2. AOD 层 → aodT（源 = 锁屏图的模糊）
         //    桌面份的 ratio 恒为 (0,0,1)，blend 只采样 launcher ⇒ 这一路整段可省。
@@ -2896,7 +3030,14 @@ internal object AliveRenderer {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
 
+        // 遮罩成功上传后才发布主体和背景。镜像复用时不重复提交。
+        if (locked && !reuseAod) {
+            paperFrame = liuguangPass
+            drawSubjectOutput(restore = false)
+        }
+
         // 3. 三界混合 → 屏幕
+        if (!bindMount(mount)) return false
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, screenW, screenH)
         useProgram(blendProg, uBlend, quad)
@@ -3120,7 +3261,7 @@ internal object AliveRenderer {
         }
     }
 
-    private fun uploadBitmap(bmp: Bitmap): Int {
+    private fun uploadBitmap(bmp: Bitmap, mipmap: Boolean = true): Int {
         val t = IntArray(1)
         GLES20.glGenTextures(1, t, 0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t[0])
@@ -3129,6 +3270,10 @@ internal object AliveRenderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        if (!mipmap) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+            return t[0]
+        }
         // ⚠️ **必须走 mipmap**（2026-11-08 用户报「铺满态锯齿」的根因）：
         //    copy pass 要把 2000 宽的照片下采样到 1200（屏幕宽），只有 `GL_LINEAR` 时
         //    每个目标像素只取一个源点（等效点采样），细密纹理直接出锯齿/摩尔纹；
@@ -3517,6 +3662,11 @@ internal object AliveRenderer {
 
         wallpaperLayers.detach()
 
+        dropSubjectOutput()
+        subjectProgram?.let { GLES20.glDeleteProgram(it.prog) }
+        subjectProgram = null
+        paperFrame = false
+        paperDepth = 0
         runCatching { if (photoTex != 0) GLES20.glDeleteTextures(1, intArrayOf(photoTex), 0) }
         photoTex = 0
         // ⚠️ `deskTex` 之前漏清 ⇒ 每次换壁纸泄漏一个全屏纹理 + 一个 FBO（≈25MB）
@@ -3550,6 +3700,7 @@ internal object AliveRenderer {
         quadScaled = null
 
         display?.let { d ->
+            boundWindow = null
             runCatching { EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT) }
             for (mount in mounts) {
                 mount.eglSurface?.let { surface -> runCatching { EGL14.eglDestroySurface(d, surface) } }
@@ -3569,8 +3720,10 @@ internal object AliveRenderer {
         }
         display = null
         context = null
+        boundWindow = null
         eglConfig = null
         lastTickAt = 0L
+        lastSampleNs = 0L
         if (had) HookRuntime.log("$TAG 渲染器已停止（$reason）")
             // Alive 停用 ⇒ 让系统立刻回到原版桌面熄屏路径（2026-12-07）。
         runCatching { AliveDesktopAod.refresh() }

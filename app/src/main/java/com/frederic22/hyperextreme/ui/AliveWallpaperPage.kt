@@ -206,7 +206,6 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             Toast.makeText(ctx, "正在应用的壁纸无法编辑", Toast.LENGTH_SHORT).show()
             return
         }
-        haptic()
         editing = if (item == null) AliveStore.create(ctx) else item
         creating = item == null
         sheetOpen = true
@@ -411,7 +410,10 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 onClick = {
                     val g = selected
                     when {
-                        g == null -> openSheet(null)
+                        g == null -> {
+                            haptic()
+                            openSheet(null)
+                        }
                         g.id == activeId -> clearActive()
                         else -> apply(g)
                     }
