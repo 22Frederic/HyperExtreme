@@ -1,5 +1,8 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import android.app.LocaleManager
+import android.os.LocaleList
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -371,7 +374,7 @@ internal fun HomeTab(
                 colors = CardDefaults.defaultColors(Color.Transparent, MiuixTheme.colorScheme.onSurface),
                 insideMargin = PaddingValues(0.dp),
             ) {
-                LinkRow(title = "通过捐赠支持开发者", summary = null) {
+                LinkRow(title = stringResource(R.string.donate), summary = null) {
                     openUrl(context, DonateUrl)
                 }
             }
@@ -417,14 +420,14 @@ internal fun FunctionHome(onOpen: (DetailPage) -> Unit) {
     TabColumn {
         AppEntryCard(
             packageName = AodPackageName,
-            title = "锁屏遮罩替换",
+            title = stringResource(R.string.mask_replace),
             onClick = { onOpen(DetailPage.MaskReplace) },
         )
         // 「视差壁纸」（2026-10-31 由「视差壁纸效果」改名）：与「锁屏遮罩替换」同构 ——
         // 同一套系统转场 / 二级页模板。二级页顶栏标题见 `MaskDetailActivity` 的 when。
         AppEntryCard(
             packageName = AodPackageName,
-            title = "视差壁纸",
+            title = stringResource(R.string.parallax),
             onClick = { onOpen(DetailPage.ParallaxBg) },
         )
         // 「空间壁纸」（2026-10-22）：**与视差完全独立的另一条链** ——
@@ -435,7 +438,7 @@ internal fun FunctionHome(onOpen: (DetailPage) -> Unit) {
             // 2026-10-29：图标/包名改成**壁纸服务**本身（空间壁纸是靠改壁纸层实现的，
             // 挂在 AOD 名下不准确）。
             packageName = MiuiWallpaperPackageName,
-            title = "空间壁纸",
+            title = stringResource(R.string.spatial),
             onClick = { onOpen(DetailPage.SpatialWallpaper) },
         )
         // 「光栅壁纸」（2026-11-03）：转动手机在 2~4 张图之间渐变过渡 + 主体景深。
@@ -443,7 +446,7 @@ internal fun FunctionHome(onOpen: (DetailPage) -> Unit) {
         // 当前二级页只是**主体验证**（系统 AI 能不能给遮罩），还不是完整功能。
         AppEntryCard(
             packageName = MiuiWallpaperPackageName,
-            title = "光栅壁纸",
+            title = stringResource(R.string.raster),
             onClick = { onOpen(DetailPage.RasterWallpaper) },
         )
         // 「Alive壁纸」（2026-11-07）：照片透镜「启航」—— AOD 里是自转的小球，
@@ -451,12 +454,12 @@ internal fun FunctionHome(onOpen: (DetailPage) -> Unit) {
         // 但只有 LSPosed 一种挂载方式（AOD 动画必须挂在 SystemUI 的 leash 上）。
         AppEntryCard(
             packageName = MiuiWallpaperPackageName,
-            title = "Alive壁纸",
+            title = stringResource(R.string.alive),
             onClick = { onOpen(DetailPage.AliveWallpaper) },
         )
         AppEntryCard(
             packageName = SystemUiPackageName,
-            title = "系统界面",
+            title = stringResource(R.string.system_ui),
             onClick = { onOpen(DetailPage.SystemUi) },
         )
         // 「LOGO调整」（2026-12-02）：换「我的设置页 / 系统更新页」的 logo + 调四个布局参数。
@@ -464,7 +467,7 @@ internal fun FunctionHome(onOpen: (DetailPage) -> Unit) {
         // 「LOGO调整」留给二级页里那张卡片的标题）。
         AppEntryCard(
             packageName = "com.android.settings",
-            title = "设置",
+            title = stringResource(R.string.settings),
             onClick = { onOpen(DetailPage.LogoAdjust) },
         )
     }
@@ -570,10 +573,10 @@ private fun RunningWallpaperCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "当前没有应用壁纸", style = MiuixTheme.textStyles.headline1)
+                    Text(text = stringResource(R.string.no_wallpaper), style = MiuixTheme.textStyles.headline1)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "点击跳转到功能页",
+                        text = stringResource(R.string.go_features),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -603,7 +606,10 @@ private fun RunningWallpaperCard(
     }
     val summary = when (current.chain) {
         WallpaperChain.SPATIAL, WallpaperChain.RASTER ->
-            "挂载模式（${if (current.mode == WallpaperMode.SERVICE) "系统壁纸服务" else "LSPosed"}）"
+            stringResource(
+                R.string.mount_mode,
+                if (current.mode == WallpaperMode.SERVICE) stringResource(R.string.wallpaper_service) else "LSPosed",
+            )
         else -> null
     }
     Card(
@@ -634,7 +640,13 @@ private fun RunningWallpaperCard(
                 Spacer(Modifier.width(14.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = "当前应用（${current.label}）", style = MiuixTheme.textStyles.headline1)
+                val name = when (current.chain) {
+                    WallpaperChain.PARALLAX -> R.string.parallax
+                    WallpaperChain.SPATIAL -> R.string.spatial
+                    WallpaperChain.RASTER -> R.string.raster
+                    WallpaperChain.ALIVE -> R.string.alive
+                }
+                Text(text = stringResource(R.string.active_wallpaper, stringResource(name)), style = MiuixTheme.textStyles.headline1)
                 if (summary != null) {
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -803,7 +815,7 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
                             }
                         }
                     }
-                    LockCardTitle(text = "当前壁纸", width = cardW)
+                    LockCardTitle(text = stringResource(R.string.current_wallpaper), width = cardW)
                 }
                 // 右：主体或遮罩。空态是加号卡（点它选图），有图时整张卡也是选图入口，
                 // 右上角挂删除钮 —— 视觉与交互全在 [PickCard] 里（与视差页共用同一份）。
@@ -832,7 +844,7 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
                             }
                         },
                     )
-                    LockCardTitle(text = "主体或遮罩", width = cardW)
+                    LockCardTitle(text = stringResource(R.string.subject_or_mask), width = cardW)
                 }
             }
         }
@@ -853,7 +865,7 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
                 Text(
-                    text = if (busy) "处理中…" else "立即替换",
+                    text = if (busy) stringResource(R.string.processing) else stringResource(R.string.replace_now),
                     style = MiuixTheme.textStyles.button,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
@@ -876,18 +888,10 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
             // 灭亮屏从"固定行为"改成可选（注入改走 hook 后，刷新已经由切
             // `wallpaper_effect_type_2` 完成，灭亮屏只是"便于快速查看效果"）。
             SwitchRow(
-                title = "替换后自动灭亮屏一次",
-                summary = "便于快速查看效果",
+                title = stringResource(R.string.cycle_screen),
+                summary = stringResource(R.string.quick_preview),
                 checked = state.autoScreenFlash,
                 onCheckedChange = { state.applyAutoScreenFlash(it) },
-            )
-            // 「解除景深遮挡限制」（2026-10-01）。和"选图 → 替换"主干无关，只管**编辑器里
-            // "主体遮挡时间过多"那条判定**，默认关。
-            SwitchRow(
-                title = "解除景深遮挡限制",
-                summary = "适用于主体被判定遮挡时间过多的情况",
-                checked = state.depthOcclusionRemoved,
-                onCheckedChange = { state.applyDepthOcclusionRemoved(it) },
             )
         }
     }
@@ -1096,9 +1100,9 @@ internal fun ParallaxBgDetail(state: MaskUiState, onPick: () -> Unit) {
             ) {
                 Text(
                     text = when {
-                        busy -> "处理中…"
-                        state.parallaxActive -> "关闭替换"
-                        else -> "立即替换"
+                        busy -> stringResource(R.string.processing)
+                        state.parallaxActive -> stringResource(R.string.disable_replace)
+                        else -> stringResource(R.string.replace_now)
                     },
                     style = MiuixTheme.textStyles.button,
                     textAlign = TextAlign.Center,
@@ -1163,25 +1167,25 @@ private fun ParallaxParamsCard(state: MaskUiState, modifier: Modifier = Modifier
             // 「壁纸改变后自动关闭替换」（2026-10-15 加，**默认开**）：视差生效中检测到换壁纸
             // → 自动关闭视差替换（无 summary —— 用户指定）。
             SwitchRow(
-                title = "壁纸改变后自动关闭替换",
+                title = stringResource(R.string.disable_changed),
                 checked = state.parallaxAutoOff,
                 onCheckedChange = { state.applyParallaxAutoOff(it) },
             )
             // 「视差效果覆盖桌面」（2026-10-21 加，**默认关**，无 summary —— 用户指定）。
             // 当前只做「解锁动画抑制」；视差层真正覆盖桌面的逻辑后续再接。
             SwitchRow(
-                title = "视差效果覆盖桌面",
+                title = stringResource(R.string.parallax_home),
                 checked = state.parallaxCoverDesktop,
                 onCheckedChange = { state.applyParallaxCoverDesktop(it) },
             )
             SwitchRow(
-                title = "使主体与背景移动方向相同",
-                summary = "默认为反方向移动",
+                title = stringResource(R.string.move_together),
+                summary = stringResource(R.string.opposite_default),
                 checked = state.parallaxReverse,
                 onCheckedChange = { state.applyParallaxReverse(it) },
             )
             ParallaxSliderRow(
-                title = "主体放大倍率",
+                title = stringResource(R.string.subject_scale),
                 text = formatScale(state.parallaxSubjectScale),
                 value = state.parallaxSubjectScale,
                 range = MaskPrefs.PARALLAX_SCALE_MIN..MaskPrefs.PARALLAX_SCALE_MAX,
@@ -1190,7 +1194,7 @@ private fun ParallaxParamsCard(state: MaskUiState, modifier: Modifier = Modifier
                 onFinished = { state.persistParallaxParams() },
             )
             ParallaxSliderRow(
-                title = "背景放大倍率",
+                title = stringResource(R.string.background_scale),
                 text = formatScale(state.parallaxBgScale),
                 value = state.parallaxBgScale,
                 range = MaskPrefs.PARALLAX_SCALE_MIN..MaskPrefs.PARALLAX_SCALE_MAX,
@@ -1199,7 +1203,7 @@ private fun ParallaxParamsCard(state: MaskUiState, modifier: Modifier = Modifier
                 onFinished = { state.persistParallaxParams() },
             )
             ParallaxSliderRow(
-                title = "主体移动最大幅度",
+                title = stringResource(R.string.subject_range),
                 text = "${state.parallaxSubjectAmp.roundToInt()} px",
                 value = state.parallaxSubjectAmp,
                 range = subjectRange,
@@ -1209,7 +1213,7 @@ private fun ParallaxParamsCard(state: MaskUiState, modifier: Modifier = Modifier
                 onFinished = { state.persistParallaxParams() },
             )
             ParallaxSliderRow(
-                title = "背景移动最大幅度",
+                title = stringResource(R.string.background_range),
                 text = "${state.parallaxBgAmp.roundToInt()} px",
                 value = state.parallaxBgAmp,
                 range = bgRange,
@@ -1222,7 +1226,7 @@ private fun ParallaxParamsCard(state: MaskUiState, modifier: Modifier = Modifier
             // 量程 15°~45°、步进 1°、默认 25°（用户定；v22.6 上限 30°→45°）。
             // 位置在"背景幅度"与"归位等待"中间（用户指定）。
             ParallaxSliderRow(
-                title = "最大幅度角度",
+                title = stringResource(R.string.max_angle),
                 text = "${state.parallaxGyroDeg.roundToInt()}°",
                 value = state.parallaxGyroDeg,
                 range = MaskPrefs.PARALLAX_GYRO_DEG_MIN..MaskPrefs.PARALLAX_GYRO_DEG_MAX,
@@ -1235,7 +1239,7 @@ private fun ParallaxParamsCard(state: MaskUiState, modifier: Modifier = Modifier
             // 「恢复原位等待时长」（2026-10-13 用户加）：静止判定窗口 —— 停下来后**等多久**
             // 开始归位动画；量程 0.2s~1s、步进 0.1s。排在「背景移动最大幅度」下方（用户指定）。
             ParallaxSliderRow(
-                title = "恢复原位等待时长",
+                title = stringResource(R.string.return_delay),
                 text = formatSeconds(state.parallaxHomeWait),
                 value = state.parallaxHomeWait,
                 range = MaskPrefs.PARALLAX_HOME_WAIT_MIN..MaskPrefs.PARALLAX_HOME_WAIT_MAX,
@@ -1328,7 +1332,7 @@ internal fun SettingsTab(
             if (ok) {
                 state.applyHomeBgCustom(System.currentTimeMillis())
             } else {
-                AppToast.show(context, "背景保存失败")
+                AppToast.show(context, context.getString(R.string.save_failed))
             }
         }
     }
@@ -1357,7 +1361,7 @@ internal fun SettingsTab(
         // 「替换后自动灭亮屏一次」2026-09-29 曾整体删除、后于 2026-10-04 按用户要求以**可选开关**
         // 恢复（在主体链「替换行为」卡里；「屏幕灭亮提醒」弹窗 2026-10-04 一并删除）。
         // 外观：原来是一排三个按钮（跟随系统 / 浅色 / 深色），2026-09-29 用户要求合成**一个下拉**。
-        SmallTitle(text = "外观")
+        SmallTitle(text = stringResource(R.string.interface_title))
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1365,26 +1369,47 @@ internal fun SettingsTab(
             insideMargin = PaddingValues(0.dp),
         ) {
             DropdownRow(
-                title = "主题模式",
-                options = ThemeMode.entries.map { it.label },
+                title = stringResource(R.string.theme),
+                options = ThemeMode.entries.map { stringResource(it.labelRes) },
                 selectedIndex = ThemeMode.entries.indexOf(state.themeMode),
                 onSelect = { index -> onThemeModeChange(ThemeMode.entries[index]) },
             )
             // 「Monet颜色」（2026-11-07）：miuix 支持读系统动态色（`platformDynamicColors`），
             // 打开后整套配色跟随壁纸取色。默认关 —— 等价于原来那套固定配色，老用户升级后零变化。
             SwitchRow(
-                title = "Monet颜色",
+                title = stringResource(R.string.monet),
                 checked = state.monetColor,
                 onCheckedChange = {
                     state.applyMonetColor(it)
                     onMonetChange(it)
                 },
             )
+            val localeManager = LocalContext.current.getSystemService(LocaleManager::class.java)
+            val locales = localeManager?.applicationLocales
+            val language = if (locales == null || locales.isEmpty) null else locales[0]?.language
+            DropdownRow(
+                title = stringResource(R.string.language),
+                summary = null,
+                options = listOf(stringResource(R.string.system_default), "简体中文", "English"),
+                selectedIndex = when (language) {
+                    "zh" -> 1
+                    "en" -> 2
+                    else -> 0
+                },
+                onSelect = { index ->
+                    val requested = when (index) {
+                        1 -> LocaleList.forLanguageTags("zh-Hans")
+                        2 -> LocaleList.forLanguageTags("en")
+                        else -> LocaleList.getEmptyLocaleList()
+                    }
+                    localeManager?.applicationLocales = requested
+                },
+            )
         }
 
         // 「主页」（2026-11-25 用户要求）：从「外观」里独立成卡，两个开关的标题都去掉「主页」，
         // 另加「自定义背景」/「恢复到默认背景」两项。
-        SmallTitle(text = "主页")
+        SmallTitle(text = stringResource(R.string.home))
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1393,19 +1418,19 @@ internal fun SettingsTab(
         ) {
             // 默认关，**只在模块已激活时生效**（未激活时那张卡是"为什么没生效"的唯一提示，不能藏）。
             SwitchRow(
-                title = "隐藏激活卡片",
-                summary = "仅在模块已激活时生效",
+                title = stringResource(R.string.hide_activation),
+                summary = stringResource(R.string.only_active),
                 checked = state.hideHomeStatusCard,
                 onCheckedChange = { state.applyHideHomeStatusCard(it) },
             )
             SwitchRow(
-                title = "保持深色主题模式",
+                title = stringResource(R.string.keep_dark),
                 checked = state.keepHomeDark,
                 onCheckedChange = state::applyKeepHomeDark,
             )
             // 默认**开**、无 summary。开着时壁纸换成正在应用那条链的卡片封面（空间 / 光栅 / Alive）。
             SwitchRow(
-                title = "背景同步应用状态",
+                title = stringResource(R.string.sync_background),
                 checked = state.homeBgFollowApp,
                 onCheckedChange = { state.applyHomeBgFollowApp(it) },
             )
@@ -1420,8 +1445,8 @@ internal fun SettingsTab(
         ) {
             // 自定义背景：未选无 summary，选了显示「已选择」。⚠️ `BasicComponent` 不自带箭头。
             BasicComponent(
-                title = "自定义背景",
-                summary = if (hasCustomBg) "已选择" else null,
+                title = stringResource(R.string.custom_background),
+                summary = if (hasCustomBg) stringResource(R.string.selected) else null,
                 endActions = { LinkArrow() },
                 onClick = {
                     haptic()
@@ -1442,7 +1467,7 @@ internal fun SettingsTab(
             AnimatedVisibility(visible = hasCustomBg) {
                 Column {
                     BasicComponent(
-                        title = "显示区域调整",
+                        title = stringResource(R.string.adjust_area),
                         summary = null,
                         endActions = { LinkArrow() },
                         onClick = {
@@ -1451,7 +1476,7 @@ internal fun SettingsTab(
                         },
                     )
                     BasicComponent(
-                        title = "恢复到默认背景",
+                        title = stringResource(R.string.restore_background),
                         summary = null,
                         endActions = { LinkArrow() },
                         onClick = {
@@ -1465,7 +1490,7 @@ internal fun SettingsTab(
 
         // 「行为」（2026-11-26 用户要求）：放「主页」之后、「测试」之前 —— 改动频率低，
         // 不该跟主页那组体验选项挤在一起。
-        SmallTitle(text = "行为")
+        SmallTitle(text = stringResource(R.string.behavior))
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1473,8 +1498,8 @@ internal fun SettingsTab(
             insideMargin = PaddingValues(0.dp),
         ) {
             DropdownRow(
-                title = "模块更新作用域重启",
-                options = listOf("每次弹窗询问", "不执行重启", "自动重启"),
+                title = stringResource(R.string.restart_update),
+                options = listOf(stringResource(R.string.ask), stringResource(R.string.never_restart), stringResource(R.string.auto_restart)),
                 selectedIndex = state.updateRestartMode,
                 onSelect = { mode ->
                     if (mode == 2 && state.updateRestartMode != 2) showAutoRestartConfirm = true
@@ -1482,15 +1507,15 @@ internal fun SettingsTab(
                 },
             )
             DropdownRow(
-                title = "图片选择调用方式",
-                options = listOf("系统相册组件", "系统文件管理组件"),
+                title = stringResource(R.string.image_picker),
+                options = listOf(stringResource(R.string.gallery), stringResource(R.string.files)),
                 selectedIndex = state.imagePickMode,
                 onSelect = { state.applyImagePickMode(it) },
             )
             // 「视频预览时静音」（2026-11-29 用户要求，默认开）：只管裁剪页的预览播放器，
             // 壁纸本身是无声的（导入时就丢了音频轨）。
             SwitchRow(
-                title = "视频预览时静音",
+                title = stringResource(R.string.mute_preview),
                 checked = state.videoPreviewMuted,
                 onCheckedChange = { state.applyVideoPreviewMuted(it) },
             )
@@ -1503,7 +1528,7 @@ internal fun SettingsTab(
         // 当年测试卡里的「使用自定义背景」「显示自检与最近操作」2026-11-07 整链删除 ——
         // 与 2026-11-25 新加的「主页」卡里的「自定义背景」不是同一个东西，别混淆。
         //（排查改看 LSPosed 日志与 `run_log.txt`，用户发 log 即可，界面上不再留入口）。
-        SmallTitle(text = "测试")
+        SmallTitle(text = stringResource(R.string.testing))
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1512,8 +1537,8 @@ internal fun SettingsTab(
         ) {
             // 「详细LSPosed日志」（2026-11-27 从「详细过程写入LSPosed日志」改名）2026-09-29 从「替换行为」挪进来。
             SwitchRow(
-                title = "详细LSPosed日志",
-                summary = "便于排查问题",
+                title = stringResource(R.string.verbose_logs),
+                summary = stringResource(R.string.troubleshoot),
                 checked = state.verbose,
                 onCheckedChange = { state.applyVerbose(it) },
             )
@@ -1521,19 +1546,19 @@ internal fun SettingsTab(
     }
 
     AppGlassDialog(
-        title = "请确认",
-        summary = "在每次更新模块后，进入模块将自动重启所有作用域。",
+        title = stringResource(R.string.please_confirm),
+        summary = stringResource(R.string.restart_warning),
         show = showAutoRestartConfirm,
         onDismissRequest = { showAutoRestartConfirm = false },
     ) {
         val dismiss = LocalDismissState.current
         Row(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-            TextButtonLike(text = "取消") {
+            TextButtonLike(text = stringResource(R.string.cancel)) {
                 showAutoRestartConfirm = false
                 dismiss?.invoke()
             }
             Spacer(Modifier.width(20.dp))
-            TextButtonLike(text = "确认", danger = true) {
+            TextButtonLike(text = stringResource(R.string.confirm), danger = true) {
                 state.applyUpdateRestartMode(2)
                 showAutoRestartConfirm = false
                 dismiss?.invoke()
@@ -1542,8 +1567,8 @@ internal fun SettingsTab(
     }
 
     AppGlassDialog(
-        title = "请确认",
-        summary = "主页将恢复到默认背景。",
+        title = stringResource(R.string.please_confirm),
+        summary = stringResource(R.string.restore_warning),
         show = showResetBgConfirm,
         onDismissRequest = { showResetBgConfirm = false },
     ) {
@@ -1555,7 +1580,7 @@ internal fun SettingsTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         showResetBgConfirm = false
                         dismissState?.invoke()
@@ -1563,7 +1588,7 @@ internal fun SettingsTab(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "确认",
+                    text = stringResource(R.string.confirm),
                     // 警示色：恢复默认会丢掉用户自己选的那张图（2026-11-25 用户要求）。
                     danger = true,
                     onClick = {
@@ -1592,7 +1617,7 @@ internal fun SystemUiDetail(state: MaskUiState) {
             .verticalScroll(rememberPageScroll())
             .padding(top = LocalTopBarHeight.current, bottom = 32.dp),
     ) {
-        SmallTitle(text = "锁屏修改")
+        SmallTitle(text = stringResource(R.string.lock_mods))
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1600,10 +1625,18 @@ internal fun SystemUiDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             SwitchRow(
-                title = "使自定义锁屏按钮显示在上层",
-                summary = "防止被通知覆盖的情况",
+                title = stringResource(R.string.buttons_above),
+                summary = stringResource(R.string.buttons_hint),
                 checked = state.lockScreenButtonOnTop,
                 onCheckedChange = { state.applyLockScreenButtonOnTop(it) },
+            )
+            // 「解除景深遮挡限制」（2026-10-01）。和"选图 → 替换"主干无关，只管**编辑器里
+            // "主体遮挡时间过多"那条判定**，默认关。
+            SwitchRow(
+                title = stringResource(R.string.remove_limit),
+                summary = stringResource(R.string.overlap_hint),
+                checked = state.depthOcclusionRemoved,
+                onCheckedChange = { state.applyDepthOcclusionRemoved(it) },
             )
             // 「强制锁屏元素深浅模式」（2026-10-11 加）—— 主开关打开后，下面出现 6 个元素的档位下拉。
             // （2026-10-11 撤掉「通知」项：该系统版本玻璃材质下深浅两档渲染代码完全相同，切档无视觉变化。）
@@ -1617,8 +1650,8 @@ internal fun SystemUiDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             SwitchRow(
-                title = "强制锁屏元素深浅模式",
-                summary = "开启后可分别调整",
+                title = stringResource(R.string.force_tone),
+                summary = stringResource(R.string.tone_hint),
                 checked = state.forceToneMode,
                 onCheckedChange = { state.applyForceToneMode(it) },
             )
@@ -1631,38 +1664,38 @@ internal fun SystemUiDetail(state: MaskUiState) {
             AnimatedVisibility(visible = state.forceToneMode) {
                 Column {
                     DropdownRow(
-                        title = "状态栏",
-                        options = ForceToneOptions,
+                        title = stringResource(R.string.status_bar),
+                        options = ForceToneOptions.map { stringResource(it) },
                         selectedIndex = state.forceToneStatusBar,
                         onSelect = { state.applyForceToneStatusBar(it) },
                     )
                     DropdownRow(
-                        title = "时间与锁屏内容",
-                        options = ForceToneOptions,
+                        title = stringResource(R.string.clock_content),
+                        options = ForceToneOptions.map { stringResource(it) },
                         selectedIndex = state.forceToneClock,
                         onSelect = { state.applyForceToneClock(it) },
                     )
                     DropdownRow(
-                        title = "快捷方式图标",
-                        options = ForceToneOptionsShortcut,
+                        title = stringResource(R.string.shortcuts),
+                        options = ForceToneOptionsShortcut.map { stringResource(it) },
                         selectedIndex = state.forceToneShortcut,
                         onSelect = { state.applyForceToneShortcut(it) },
                     )
                     DropdownRow(
-                        title = "指纹图标",
-                        options = ForceToneOptions,
+                        title = stringResource(R.string.fingerprint),
+                        options = ForceToneOptions.map { stringResource(it) },
                         selectedIndex = state.forceToneFingerprint,
                         onSelect = { state.applyForceToneFingerprint(it) },
                     )
                     DropdownRow(
-                        title = "底部提示文字",
-                        options = ForceToneOptions,
+                        title = stringResource(R.string.bottom_hint),
+                        options = ForceToneOptions.map { stringResource(it) },
                         selectedIndex = state.forceToneBottomHint,
                         onSelect = { state.applyForceToneBottomHint(it) },
                     )
                     DropdownRow(
-                        title = "锁屏签名/杂志文字",
-                        options = ForceToneOptions,
+                        title = stringResource(R.string.signature),
+                        options = ForceToneOptions.map { stringResource(it) },
                         selectedIndex = state.forceToneSignature,
                         onSelect = { state.applyForceToneSignature(it) },
                     )
@@ -1682,24 +1715,31 @@ internal fun SystemUiDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             SwitchRow(
-                title = "全屏AOD壁纸模糊",
-                summary = "Alive壁纸应用时不生效",
+                title = stringResource(R.string.aod_blur),
+                summary = stringResource(R.string.no_alive),
                 checked = state.aodEffectOn,
                 onCheckedChange = { state.applyAodEffectOn(it) },
+            )
+            // 「状态栏跟随」（测试功能，2026-12-15）—— 同卡片加一行，默认关。
+            SwitchRow(
+                title = stringResource(R.string.status_follow),
+                summary = stringResource(R.string.experimental),
+                checked = state.statusBarFollowOn,
+                onCheckedChange = { state.applyStatusBarFollowOn(it) },
             )
         }
     }
 }
 
 /** 「强制锁屏元素深浅模式」的下拉三档 —— 索引与 `MaskPrefs.FORCE_TONE_*`（0/1/2）一一对应。 */
-private val ForceToneOptions = listOf("保持系统判定", "浅色", "深色")
+private val ForceToneOptions = listOf(R.string.auto_tone, R.string.light, R.string.dark)
 
 /**
  * 「快捷方式图标」专用五档（2026-10-11 加「不透明」两档）——
  * 索引对应 `MaskPrefs.FORCE_TONE_*`（0/1/2/3/4，"不透明" = 把系统 80% 的图标 tint 拉满）。
  */
 private val ForceToneOptionsShortcut =
-    listOf("保持系统判定", "浅色", "深色", "浅色（不透明）", "深色（不透明）")
+    listOf(R.string.auto_tone, R.string.light, R.string.dark, R.string.opaque_light, R.string.opaque_dark)
 
 
 // ------------------------------------------------------------------ 关于
@@ -2081,7 +2121,7 @@ internal fun AboutTab(
             ) {
                 BasicComponent(
                     title = "Frederic22",
-                    summary = "相逢的人会再相逢。",
+                    summary = stringResource(R.string.motto),
                     startAction = {
                         Image(
                             painter = painterResource(R.drawable.profile_photo),
@@ -2116,13 +2156,13 @@ internal fun AboutTab(
                 insideMargin = PaddingValues(0.dp),
             ) {
                 SwitchRow(
-                    title = "自动检测更新",
-                    summary = "在每天首次进入模块时自动检测",
+                    title = stringResource(R.string.auto_update),
+                    summary = stringResource(R.string.daily),
                     checked = state.autoUpdateCheck,
                     onCheckedChange = { state.applyAutoUpdateCheck(it) },
                 )
                 BasicComponent(
-                    title = "立即检测更新",
+                    title = stringResource(R.string.check_now),
                     // **无 summary**（用户 2026-11-16 指定）。点击反馈是 short toast
                     //「正在检测，请稍后」（见 `MaskUiState.checkUpdate` 入口）。
                     summary = null,
@@ -2134,7 +2174,7 @@ internal fun AboutTab(
                     },
                 )
                 BasicComponent(
-                    title = "打开模块发布页",
+                    title = stringResource(R.string.release_page),
                     summary = null,
                     endActions = { LinkArrow() },
                     onClick = {
@@ -2159,10 +2199,10 @@ internal fun AboutTab(
                 colors = CardDefaults.defaultColors(Color.Transparent, Color.Transparent),
                 insideMargin = PaddingValues(0.dp),
             ) {
-                BasicComponent(title = "设备名称", summary = deviceName(context))
-                BasicComponent(title = "设备型号", summary = Build.MODEL)
-                BasicComponent(title = "HyperOS 版本", summary = osVersionName())
-                BasicComponent(title = "Android 版本", summary = androidVersionName())
+                BasicComponent(title = stringResource(R.string.device_name), summary = deviceName(context))
+                BasicComponent(title = stringResource(R.string.device_model), summary = Build.MODEL)
+                BasicComponent(title = stringResource(R.string.hyper_os), summary = osVersionName())
+                BasicComponent(title = stringResource(R.string.android_version), summary = androidVersionName())
             }
 
             // 本项目协议卡（2026-11-24 用户要求）：跳仓库里的 LICENSE 全文。
@@ -2176,7 +2216,7 @@ internal fun AboutTab(
                 colors = CardDefaults.defaultColors(Color.Transparent, Color.Transparent),
                 insideMargin = PaddingValues(0.dp),
             ) {
-                LinkRow(title = "本项目使用AGPL-3.0许可协议", summary = null) {
+                LinkRow(title = stringResource(R.string.license_text), summary = null) {
                     openUrl(context, ProjectLicenseUrl)
                 }
             }
@@ -2192,7 +2232,7 @@ internal fun AboutTab(
                 colors = CardDefaults.defaultColors(Color.Transparent, Color.Transparent),
                 insideMargin = PaddingValues(0.dp),
             ) {
-                LinkRow(title = "第三方许可证", summary = null) {
+                LinkRow(title = stringResource(R.string.third_party), summary = null) {
                     MaskDetailActivity.start(context, DetailPage.Licenses)
                 }
             }
@@ -2335,9 +2375,9 @@ internal fun DropdownRow(
  * 「区域高度」已砍（2026-12-02 用户实测改不动，那是 RRO 里的 4dp 级微调）。
  */
 private val LogoDimenEntries = listOf(
-    Triple("LOGO缩放", 0, "x"),
-    Triple("LOGO上边距", 1, "dp"),
-    Triple("更新按钮下边距", 2, "dp"),
+    Triple(R.string.logo_scale, 0, "x"),
+    Triple(R.string.logo_top, 1, "dp"),
+    Triple(R.string.update_bottom, 2, "dp"),
 )
 
 /**
@@ -2372,7 +2412,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
             .padding(top = LocalTopBarHeight.current, bottom = 32.dp),
     ) {
         // 卡片标题（用户 2026-12-02 定：页面与功能页卡片叫「设置」，「LOGO调整」是这张卡片的标题）。
-        SmallTitle(text = "LOGO调整")
+        SmallTitle(text = stringResource(R.string.logo_adjust))
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2380,7 +2420,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             SwitchRow(
-                title = "我的设置页",
+                title = stringResource(R.string.my_settings),
                 summary = null,
                 checked = state.logoSettingsOn,
                 onCheckedChange = { state.applyLogoSettingsOn(it) },
@@ -2390,7 +2430,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
             AnimatedVisibility(visible = state.logoSettingsOn) {
                 Column {
                     LogoPickRow(
-                        title = "浅色模式图片",
+                        title = stringResource(R.string.light_image),
                         summary = pickSummary(
                             mine = state.logoSettingsLightReady,
                             other = state.logoSettingsDarkReady,
@@ -2405,7 +2445,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
                         )
                     }
                     LogoPickRow(
-                        title = "深色模式图片",
+                        title = stringResource(R.string.dark_image),
                         summary = pickSummary(
                             mine = state.logoSettingsDarkReady,
                             other = state.logoSettingsLightReady,
@@ -2421,7 +2461,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
                     }
                     LogoDimenEntries.forEach { (title, index, unit) ->
                         LogoDimenRow(
-                            title = title,
+                            title = stringResource(title),
                             value = state.logoDimen[index],
                             unit = unit,
                             onClick = {
@@ -2444,7 +2484,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             SwitchRow(
-                title = "系统更新页",
+                title = stringResource(R.string.update_page),
                 summary = null,
                 checked = state.logoUpdaterOn,
                 onCheckedChange = { state.applyLogoUpdaterOn(it) },
@@ -2452,7 +2492,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
             AnimatedVisibility(visible = state.logoUpdaterOn) {
                 Column {
                     LogoPickRow(
-                        title = "浅色模式图片",
+                        title = stringResource(R.string.light_image),
                         summary = pickSummary(
                             mine = state.logoUpdaterLightReady,
                             other = state.logoUpdaterDarkReady,
@@ -2467,7 +2507,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
                         )
                     }
                     LogoPickRow(
-                        title = "深色模式图片",
+                        title = stringResource(R.string.dark_image),
                         summary = pickSummary(
                             mine = state.logoUpdaterDarkReady,
                             other = state.logoUpdaterLightReady,
@@ -2489,7 +2529,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
     AppGlassDialog(
         show = editIndex >= 0,
         onDismissRequest = { editIndex = -1 },
-        title = LogoDimenEntries.getOrNull(editIndex)?.first,
+        title = LogoDimenEntries.getOrNull(editIndex)?.first?.let { stringResource(it) },
         summary = null,
     ) {
         val dismissState = LocalDismissState.current
@@ -2510,7 +2550,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         editIndex = -1
                         dismissState?.invoke()
@@ -2518,7 +2558,7 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "确定",
+                    text = stringResource(R.string.okay),
                     primary = true,
                     onClick = {
                         val raw = editText.toFloatOrNull()
@@ -2542,9 +2582,10 @@ internal fun LogoAdjustDetail(state: MaskUiState) {
  * * 自己没选、另一档选了 ⇒「跟随浅色模式」/「跟随深色模式」（点下去就跟随，不置灰）
  * * 两档都没选 ⇒ `null`
  */
+@Composable
 private fun pickSummary(mine: Boolean, other: Boolean, otherMode: String): String? = when {
-    mine -> "已选择"
-    other -> "跟随${if (otherMode == LogoStore.LIGHT) "浅色" else "深色"}模式"
+    mine -> stringResource(R.string.selected)
+    other -> stringResource(if (otherMode == LogoStore.LIGHT) R.string.use_light else R.string.use_dark)
     else -> null
 }
 

@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -63,7 +64,7 @@ object WallpaperProc {
             return
         }
         val app = ctx.applicationContext ?: ctx
-        toast(app, "壁纸正在重载，完成后自动应用")
+        toast(app, app.getString(R.string.reload_wait))
         Log.i(TAG, "WALLPAPER_PROC 应用受阻：等待壁纸进程重载完成")
         scope.launch {
             val ok = awaitReady()
@@ -73,7 +74,7 @@ object WallpaperProc {
                     onReady()
                 } else {
                     Log.w(TAG, "WALLPAPER_PROC 等待重载超时，放弃本次注入")
-                    toast(app, "壁纸重载超时，请稍后重试")
+                    toast(app, app.getString(R.string.reload_timeout))
                 }
             }
         }

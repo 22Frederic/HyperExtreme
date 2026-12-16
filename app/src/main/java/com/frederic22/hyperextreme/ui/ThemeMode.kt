@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -7,10 +8,10 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.platformDynamicColors
 
 /** 界面配色模式。深浅色切换；是否额外用系统的 Monet 动态色由「Monet颜色」开关决定。 */
-enum class ThemeMode(val id: String, val label: String) {
-    SYSTEM("system", "跟随系统"),
-    LIGHT("light", "浅色"),
-    DARK("dark", "深色"),
+enum class ThemeMode(val id: String, val labelRes: Int) {
+    SYSTEM("system", R.string.system_default),
+    LIGHT("light", R.string.light),
+    DARK("dark", R.string.dark),
     ;
 
     fun toColorSchemeMode(): ColorSchemeMode = when (this) {

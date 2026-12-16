@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.app.ActivityManager
 import android.content.Context
 
@@ -41,18 +42,18 @@ const val SettingsPackageName = "com.android.settings"
 const val UpdaterPackageName = "com.android.updater"
 
 /** 一个可重启的目标：界面上的显示名 + 包名。 */
-data class RestartTarget(val label: String, val packageName: String)
+data class RestartTarget(val labelRes: Int, val packageName: String)
 
 /** 顶栏刷新按钮弹出的多选列表（顺序就是界面上的顺序）。 */
 val RestartTargets = listOf(
-    RestartTarget("息屏与锁屏编辑", AodPackageName),
-    RestartTarget("系统界面", SystemUiPackageName),
-    RestartTarget("壁纸", MiuiWallpaperPackageName),
-    RestartTarget("小米澎湃 AI 引擎", AicrPackageName),
+    RestartTarget(R.string.aod, AodPackageName),
+    RestartTarget(R.string.system_ui, SystemUiPackageName),
+    RestartTarget(R.string.wallpaper, MiuiWallpaperPackageName),
+    RestartTarget(R.string.ai_engine, AicrPackageName),
     // 「LOGO 调整」的两个目标（2026-12-02）。必须能重启 —— 第一次开开关时 hook 才装得进去，
     // 不重启就得等系统自己回收进程。
-    RestartTarget("设置", SettingsPackageName),
-    RestartTarget("系统更新", UpdaterPackageName),
+    RestartTarget(R.string.settings, SettingsPackageName),
+    RestartTarget(R.string.updater, UpdaterPackageName),
 )
 
 /**
@@ -67,7 +68,7 @@ val RestartTargets = listOf(
  * * 没有 root → `ActivityManager.killBackgroundProcesses()` 尽力而为（只对后台进程有效，
  *   目标应用若带前台服务就杀不掉）。
  *
- * **"未在运行"也算失败**（用户指定）：重启这个动作没真正发生，就不该报成功。
+ * **context.getString(R.string.not_running)也算失败**（用户指定）：重启这个动作没真正发生，就不该报成功。
  */
 object AppRestarter {
 
@@ -88,27 +89,27 @@ object AppRestarter {
     }
 
     /** null 表示没有旧进程需要处理。仅在 IO 线程调用。 */
-    suspend fun restartForUpdate(target: RestartTarget): Result? {
+    suspend fun restartForUpdate(context: Context, target: RestartTarget): Result? {
         val name = target.packageName
-        val before = runningPids(name) ?: return Result(false, "无法读取进程列表")
+        val before = runningPids(name) ?: return Result(false, context.getString(R.string.process_list))
         if (before.isEmpty()) return null
-        val result = restartWithRoot(name)
-        if (!result.ok && result.reason != "未在运行") return result
+        val result = restartWithRoot(context, name)
+        if (!result.ok && !result.notRunning) return result
         if (name == MiuiWallpaperPackageName && result.ok) {
             WallpaperProc.noteKill()
-            if (!WallpaperProc.awaitReady()) return Result(false, "壁纸进程未恢复")
+            if (!WallpaperProc.awaitReady()) return Result(false, context.getString(R.string.wallpaper_restart))
         }
         // SystemUI 恢复后再发系统 Toast。其它非驻留应用由系统按需拉起。
         val attempts = if (name == SystemUiPackageName) 16 else 3
         repeat(attempts) {
-            val now = runningPids(name) ?: return Result(false, "无法读取进程列表")
+            val now = runningPids(name) ?: return Result(false, context.getString(R.string.process_list))
             if (now.none { it in before } && (name != SystemUiPackageName || now.isNotEmpty())) {
                 if (name == SystemUiPackageName) kotlinx.coroutines.delay(600)
                 return if (result.ok) result else null
             }
             kotlinx.coroutines.delay(250)
         }
-        return Result(false, "旧进程未退出或新进程未就绪")
+        return Result(false, context.getString(R.string.process_pending))
     }
 
     /**
@@ -117,11 +118,11 @@ object AppRestarter {
      * 只给"成没成 + 失败原因" —— 界面按「xx重启失败，原因xx」拼句子，
      * 应用名由界面层自己配（它手里有 [RestartTargets] 的显示名），这里只出原因。
      */
-    data class Result(val ok: Boolean, val reason: String? = null)
+    data class Result(val ok: Boolean, val reason: String? = null, val notRunning: Boolean = false)
 
     fun restart(context: Context, target: String): Result {
         val result = if (RootShell.isAvailable()) {
-            restartWithRoot(target)
+            restartWithRoot(context, target)
         } else {
             restartWithoutRoot(context, target)
         }
@@ -144,17 +145,17 @@ object AppRestarter {
      * SystemUI 是常驻进程，被杀掉之后系统会**立刻拉起一个新进程**，
      * 只看"还在不在"必然把成功误判成失败（这正是上一版的问题）；看"原来是哪几个 pid、它们还在不在"才准。
      */
-    private fun restartWithRoot(target: String): Result {
+    private fun restartWithRoot(context: Context, target: String): Result {
         // AICR 有 `:coreService` / `:cognitionService` / `:actionprovider` 等一串子进程，
         // `pidof` 按主名只能匹配到一个；而插件服务恰恰跑在 `:coreService` 里 —— 只杀主进程
         // 等于没重启（2026-11-05 新增作用域时发现）。用 `am force-stop` 全杀。
-        if (target == AicrPackageName) return restartAicr()
+        if (target == AicrPackageName) return restartAicr(context)
         // 设置 / 系统更新的**界面都在子进程**（settings 是 `:remote`，updater 也有一串）
         // ⇒ `pidof` 按主名只匹配主进程，通用脚本会留下真正加载界面的那个（= 重启了但没变）。
         // 这两个包用 `am force-stop` 结束整个进程组（2026-12-02 加）。
         if (target == SettingsPackageName || target == UpdaterPackageName) {
             val r = RootShell.run("am force-stop $target")
-            return if (r.ok) Result(true) else Result(false, "force-stop 失败")
+            return if (r.ok) Result(true) else Result(false, context.getString(R.string.stop_failed))
         }
         // 连子进程一起处理：aod 有两个进程名 —— 主进程 `com.miui.aod` 和编辑器子进程
         // `com.miui.aod:keyguardeditor`。用户开着锁屏编辑器时往往只有子进程在，
@@ -171,18 +172,18 @@ object AppRestarter {
         val result = RootShell.run(script)
         val output = result.output
         return when (output.value("state")) {
-            "not_running" -> Result(false, "未在运行")
+            "not_running" -> Result(false, context.getString(R.string.not_running), notRunning = true)
             "done" -> {
                 val killRc = output.value("kill_rc")?.toIntOrNull()
                 when {
                     output.value("alive") == "0" -> Result(true)
                     killRc != null && killRc != 0 ->
-                        Result(false, output.bracketed("kill_err") ?: "结束进程失败（退出码 $killRc）")
-                    else -> Result(false, "进程仍在运行")
+                        Result(false, output.bracketed("kill_err") ?: context.getString(R.string.kill_error, killRc))
+                    else -> Result(false, context.getString(R.string.process_alive))
                 }
             }
             // 脚本没跑到 `state=`，说明 su 这一层就出问题了。
-            else -> Result(false, "执行 su 失败（${output.trim().ifBlank { "退出码 ${result.exitCode}" }}）")
+            else -> Result(false, context.getString(R.string.su_error, output.trim().ifBlank { context.getString(R.string.exit_code, result.exitCode) }))
         }
     }
 
@@ -193,18 +194,18 @@ object AppRestarter {
      * 用通用脚本会留下子进程（等于没重启）。AICR 不是 persistent，杀完不会立刻自启，
      * 等下一次 bind（用户点「计算景深」）由系统拉起 —— 对"让模块重新注入"是等价的。
      */
-    private fun restartAicr(): Result {
+    private fun restartAicr(context: Context): Result {
         RootShell.run("am force-stop $AicrPackageName")
         runCatching { Thread.sleep(500) }
         val left = RootShell.run("pidof $AicrPackageName").output.trim()
-        return if (left.isEmpty()) Result(true) else Result(false, "进程仍在运行")
+        return if (left.isEmpty()) Result(true) else Result(false, context.getString(R.string.process_alive))
     }
 
     private fun restartWithoutRoot(context: Context, target: String): Result {
         val manager = context.getSystemService(ActivityManager::class.java)
-            ?: return Result(false, "拿不到 ActivityManager")
+            ?: return Result(false, context.getString(R.string.no_manager))
         val requested = runCatching { manager.killBackgroundProcesses(target) }.isSuccess
-        return if (requested) Result(true) else Result(false, "没有 root，无法结束进程")
+        return if (requested) Result(true) else Result(false, context.getString(R.string.kill_root))
     }
 
     /** 从脚本输出里取 `key=value` 的 value。 */

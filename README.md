@@ -1,6 +1,6 @@
 <p align="center">
   <img
-    src="app/src/main/res/drawable-nodpi/cover.png"
+    src="images/cover.png"
     alt="COVER"
     width="95%"
     style="height: auto;"
@@ -13,6 +13,11 @@
   <img src="https://img.shields.io/badge/minSdk-33-red?style=flat" alt="minSdk">
   <img src="https://img.shields.io/badge/targetSdk-37-green?style=flat" alt="targetSdk">
   <img src="https://img.shields.io/badge/License-AGPL--3.0-yellow?style=flat" alt="license">
+</p>
+
+<p align="center">
+  <strong>简体中文</strong> |
+  <a href="README_EN.md">English</a>
 </p>
 
 ## 请注意
@@ -33,7 +38,7 @@ HyperExtreme是一款LSPosed美化模块，支持空间壁纸、光栅壁纸、A
 
 <p align="center">
   <img
-    src="app/src/main/res/drawable-nodpi/intro.png"
+    src="images/intro.png"
     alt="INTRO"
     width="90%"
     style="height: auto;"

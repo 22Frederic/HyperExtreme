@@ -99,17 +99,17 @@ object UpdateChecker {
      *
      * @param localCode 本机 versionCode，见 [localVersionCode]
      */
-    fun check(localCode: Int): Result {
+    fun check(localCode: Int, fallbackName: String): Result {
         if (!inFlight.compareAndSet(false, true)) {
             Log.i(TAG, "已有一次检查在飞，本次忽略")
             return Result.Failed
         }
         try {
-            gitee(localCode)?.let {
+            gitee(localCode, fallbackName)?.let {
                 Log.i(TAG, "Gitee → $it")
                 return it
             }
-            github(localCode)?.let {
+            github(localCode, fallbackName)?.let {
                 Log.i(TAG, "GitHub 兜底 → $it")
                 return it
             }
@@ -123,7 +123,7 @@ object UpdateChecker {
     // ────────────────────────────── 主源 ──────────────────────────────
 
     /** 读 Gitee 的 `config.json`；网络/格式失败都返回 null（交给 GitHub 兜底）。 */
-    private fun gitee(localCode: Int): Result? = runCatching {
+    private fun gitee(localCode: Int, fallbackName: String): Result? = runCatching {
         val text = get(URL_GITEE) ?: return@runCatching null
         val o = JSONObject(text)
         val code = o.optInt("versionCode", -1)
@@ -131,7 +131,7 @@ object UpdateChecker {
             Log.w(TAG, "Gitee 配置里没有有效的 versionCode")
             return@runCatching null
         }
-        val name = o.optString("versionName", "").ifEmpty { "新版本" }
+        val name = o.optString("versionName", "").ifEmpty { fallbackName }
         if (code > localCode) Result.Newer(name, code) else Result.Latest
     }.getOrNull()
 
@@ -142,7 +142,7 @@ object UpdateChecker {
      *
      * 解析不到 `(code)` ⇒ **直接判已是最新**（用户 2026-11-16 定，不做名称比较）。
      */
-    private fun github(localCode: Int): Result? = runCatching {
+    private fun github(localCode: Int, fallbackName: String): Result? = runCatching {
         val conn = open(URL_GITHUB_LATEST, followRedirect = false) ?: return@runCatching null
         try {
             val status = conn.responseCode
@@ -157,7 +157,7 @@ object UpdateChecker {
                 return@runCatching Result.Latest
             }
             val remote = m.groupValues[1].toIntOrNull() ?: return@runCatching Result.Latest
-            val name = tag.replace(TAG_CODE, "").trim().ifEmpty { "新版本" }
+            val name = tag.replace(TAG_CODE, "").trim().ifEmpty { fallbackName }
             if (remote > localCode) Result.Newer(name, remote) else Result.Latest
         } finally {
             runCatching { conn.disconnect() }

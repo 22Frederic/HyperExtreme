@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -55,9 +56,9 @@ internal object DepthVideoTranscoder {
      * @param depth 系统的 `depth.mp4`
      * @param out 目标 `alpha.mp4`（先写 `.tmp`，成功后改名）
      */
-    fun transcode(depth: File, out: File, allKeyframes: Boolean = false): Result {
+    fun transcode(ctx: android.content.Context, depth: File, out: File, allKeyframes: Boolean = false): Result {
         val t0 = System.currentTimeMillis()
-        if (!depth.isFile) return fail("景深文件不存在", t0)
+        if (!depth.isFile) return fail(ctx.getString(R.string.no_depth_file), t0)
         val tmp = File(out.parentFile, out.name + ".tmp")
         runCatching { tmp.delete() }
 
@@ -90,8 +91,8 @@ internal object DepthVideoTranscoder {
             if (alphaTrack < 0 && ex.trackCount >= 2) {
                 alphaTrack = (0 until ex.trackCount).firstOrNull { it != videoTrack } ?: -1
             }
-            if (w <= 0 || h <= 0) return fail("读不到主视频尺寸", t0)
-            if (alphaTrack < 0) return fail("找不到 alpha 轨（trackCount=${ex.trackCount}）", t0)
+            if (w <= 0 || h <= 0) return fail(ctx.getString(R.string.video_size), t0)
+            if (alphaTrack < 0) return fail(ctx.getString(R.string.no_alpha, ex.trackCount), t0)
 
             val pixels = w * h
             val gray = ByteArray(pixels)
@@ -138,15 +139,15 @@ internal object DepthVideoTranscoder {
                             sampleBuf.get(packet)
                             val n = rleDecode(packet, gray)
                             if (n != pixels) {
-                                return fail("第 $frames 帧解压长度 $n != $pixels（$w×$h）", t0, frames)
+                                return fail(ctx.getString(R.string.frame_length, frames, n, pixels, w, h), t0, frames)
                             }
                             val img = codec.getInputImage(inIdx)
-                                ?: return fail("编码器不给 InputImage（不支持 YUV420Flexible）", t0, frames)
+                                ?: return fail(ctx.getString(R.string.input_error), t0, frames)
                             fillYuv(img, gray, w, h)
                             codec.queueInputBuffer(inIdx, 0, pixels * 3 / 2, ex.sampleTime, 0)
                             frames++
                             if (frames > GUARD_FRAMES) {
-                                return fail("帧数异常（>$GUARD_FRAMES）", t0, frames)
+                                return fail(ctx.getString(R.string.frame_limit, GUARD_FRAMES), t0, frames)
                             }
                             ex.advance()
                         }
@@ -181,10 +182,10 @@ internal object DepthVideoTranscoder {
             runCatching { ex.release() }
             exRef = null
 
-            if (frames == 0) return fail("一帧都没读出来", t0)
-            if (!tmp.isFile || tmp.length() <= 0L) return fail("产物为空", t0)
+            if (frames == 0) return fail(ctx.getString(R.string.frames_empty), t0)
+            if (!tmp.isFile || tmp.length() <= 0L) return fail(ctx.getString(R.string.output_empty), t0)
             runCatching { out.delete() }
-            if (!tmp.renameTo(out)) return fail("产物改名失败", t0)
+            if (!tmp.renameTo(out)) return fail(ctx.getString(R.string.output_rename), t0)
             return Result(
                 ok = true,
                 frames = frames,
@@ -193,7 +194,7 @@ internal object DepthVideoTranscoder {
                 msg = "",
             )
         } catch (t: Throwable) {
-            return fail("转码异常：${t.javaClass.simpleName} ${t.message}", t0, frames)
+            return fail(ctx.getString(R.string.transcode_error, t.javaClass.simpleName, t.message), t0, frames)
         } finally {
             runCatching { codecRef?.stop() }
             runCatching { codecRef?.release() }

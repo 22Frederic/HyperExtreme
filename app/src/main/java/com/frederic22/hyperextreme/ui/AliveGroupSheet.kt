@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
 import android.net.Uri
 import android.util.Size
 import androidx.activity.compose.BackHandler
@@ -98,7 +99,7 @@ private const val ALIVE_SLOT_SCALE = 0.8f
 private val ALIVE_SLOT_GAP = 12.dp
 
 /** 息屏样式的下拉选项（下标对应 AliveStore 的样式 ID）。 */
-internal val ALIVE_STYLE_LABELS = listOf("启航", "留光", "星月", "轻启", "山脉", "银河")
+internal val ALIVE_STYLE_LABELS = listOf(R.string.style_sail, R.string.style_glow, R.string.style_moon, R.string.style_dawn, R.string.style_peaks, R.string.style_galaxy)
 
 /** 「参数调整卡」的圆角（miuix 功能卡标准 16dp；图片槽位另有自己的口径，见 [AliveSlot]）。 */
 private val ALIVE_CARD_RADIUS = 16.dp
@@ -287,7 +288,7 @@ internal fun AliveGroupSheet(
                     snapshotFlow { importing || maskBusy || runningTask != null }.first { !it }
                     rollbackCrop()
                 }
-                AppToast.show(ctx, "无法更新 AOD 预览")
+                AppToast.show(ctx, ctx.getString(R.string.preview_failed))
             }
             generating = false
         }
@@ -373,7 +374,7 @@ internal fun AliveGroupSheet(
             val next = withContext(Dispatchers.IO) { d.importImage(ctx, slot, uri) }
             importing = false
             if (next == null) {
-                AppToast.show(ctx, "这张图读不出来，换一张试试")
+                AppToast.show(ctx, ctx.getString(R.string.image_retry))
                 return@launch
             }
             working = next
@@ -418,10 +419,10 @@ internal fun AliveGroupSheet(
                 working = next
                 AppToast.show(
                     ctx,
-                    if (kind == RasterStore.SubjectKind.MASK) "已导入遮罩" else "已导入主体",
+                    if (kind == RasterStore.SubjectKind.MASK) ctx.getString(R.string.mask_imported) else ctx.getString(R.string.subject_imported),
                 )
             } else {
-                AppToast.show(ctx, "导入失败")
+                AppToast.show(ctx, ctx.getString(R.string.import_failed))
             }
         }
     }
@@ -443,9 +444,9 @@ internal fun AliveGroupSheet(
             val probe = withContext(Dispatchers.IO) { AliveStore.probeSubject(ctx, g, uri) }
             maskBusy = false
             when {
-                probe == null -> AppToast.show(ctx, "这张图读不出来")
+                probe == null -> AppToast.show(ctx, ctx.getString(R.string.unreadable))
                 probe.kind == RasterStore.SubjectKind.INVALID ->
-                    AppToast.show(ctx, "无法检测出该图片为遮罩或主体")
+                    AppToast.show(ctx, ctx.getString(R.string.not_mask))
                 !probe.sizeMatch -> pendingMask = Triple(g, uri, probe)
                 else -> applyDepth(uri, probe.kind)
             }
@@ -468,7 +469,7 @@ internal fun AliveGroupSheet(
             bmp?.recycle()
             runningTask = null
             if (next.lockSubject == null) {
-                AppToast.show(ctx, "景深计算失败")
+                AppToast.show(ctx, ctx.getString(R.string.depth_failed))
             } else {
                 working = next
             }
@@ -558,11 +559,11 @@ internal fun AliveGroupSheet(
         if (g != null) {
             val missing = buildList {
                 if (g.aodPickable && g.aodSrc == null) add("AOD")
-                if (g.lock == null) add("锁屏")
-                if (!g.followLock && g.desktop == null) add("桌面")
+                if (g.lock == null) add(ctx.getString(R.string.lock_screen))
+                if (!g.followLock && g.desktop == null) add(ctx.getString(R.string.home_screen))
             }
             if (missing.isNotEmpty()) {
-                AppToast.show(ctx, "${missing.joinToString("/")}还没有选择图片")
+                AppToast.show(ctx, ctx.getString(R.string.missing_image, missing.joinToString("/")))
                 return
             }
         }
@@ -578,7 +579,7 @@ internal fun AliveGroupSheet(
                     val before = d.item.aodVer
                     val next = withContext(Dispatchers.IO) { d.setAod(bitmap) }
                     if (next.aodVer == before) {
-                        AppToast.show(ctx, "无法更新 AOD 预览")
+                        AppToast.show(ctx, ctx.getString(R.string.preview_failed))
                         return@launch
                     }
                 }
@@ -613,19 +614,19 @@ internal fun AliveGroupSheet(
         enableNestedScroll = false,
         show = show,
         backdrop = LocalPageBackdrop.current,
-        title = if (isNew) "新建Alive壁纸组合" else "编辑Alive壁纸组合",
+        title = if (isNew) stringResource(R.string.alive_new) else stringResource(R.string.alive_edit),
         // **横向 24dp**（beta01 的观感，2026-11-25 用户要求恢复）：
         // rc01 把 `GlassBottomSheet` 的默认内边距抽成 `GlassBottomSheetDefaults.InsideMargin`
         // 并砍到 12dp ⇒ 卡片流贴边。写死旧值，不跟上游默认。
         insideMargin = DpSize(24.dp, 0.dp),
         startAction = {
             IconButton(onClick = { haptic(); requestClose() }) {
-                AliveSheetIcon(AliveIconKind.Close, "关闭")
+                AliveSheetIcon(AliveIconKind.Close, stringResource(R.string.close))
             }
         },
         endAction = {
             IconButton(onClick = { haptic(); finish() }) {
-                AliveSheetIcon(AliveIconKind.Check, "完成")
+                AliveSheetIcon(AliveIconKind.Check, stringResource(R.string.done))
             }
         },
     ) { innerPadding ->
@@ -708,7 +709,7 @@ internal fun AliveGroupSheet(
                 )
                 // 锁屏有图时进入显示区域，空槽用于选图。
                 AliveSlot(
-                    title = "锁屏",
+                    title = stringResource(R.string.lock_screen),
                     openFilled = true,
                     bitmap = lockBmp,
                     enabled = idle,
@@ -722,7 +723,7 @@ internal fun AliveGroupSheet(
                 )
                 // 桌面始终编辑自己的取景，开「一致」时只共用源图。
                 AliveSlot(
-                    title = "桌面",
+                    title = stringResource(R.string.home_screen),
                     openFilled = true,
                     bitmap = deskBmp,
                     fadeMs = deskFadeMs,
@@ -757,12 +758,10 @@ internal fun AliveGroupSheet(
             // 「尺寸与壁纸不一致」（照光栅同一条文案与交互）
             val pm = pendingMask
             AppGlassDialog(
-                title = "尺寸与壁纸不一致",
+                title = stringResource(R.string.mismatch),
                 summary = if (pm == null) "" else {
-                    val what = if (pm.third.kind == RasterStore.SubjectKind.MASK) "遮罩" else "主体"
-                    "所选$what ${pm.third.srcW}×${pm.third.srcH}，" +
-                        "原图 ${pm.third.dstW}×${pm.third.dstH}。\n" +
-                        "尺寸不一致时${what}可能错位。仍要继续吗？"
+                    val what = if (pm.third.kind == RasterStore.SubjectKind.MASK) stringResource(R.string.mask_name) else stringResource(R.string.subject_name)
+                    stringResource(R.string.size_warning, what, pm.third.srcW, pm.third.srcH, pm.third.dstW, pm.third.dstH)
                 },
                 show = pm != null,
                 onDismissRequest = { pendingMask = null },
@@ -775,7 +774,7 @@ internal fun AliveGroupSheet(
                     // 与光栅 / 遮罩页的尺寸弹窗逐字一致：统一走 [TextButtonLike]
                     // （miuix TextButton + textButtonColors 会渲染成"取消纯文字 / 确定灰底"的错位观感）。
                     TextButtonLike(
-                        text = "取消",
+                        text = stringResource(R.string.cancel),
                         onClick = {
                             pendingMask = null
                             dismissState?.invoke()
@@ -783,7 +782,7 @@ internal fun AliveGroupSheet(
                     )
                     Spacer(Modifier.width(20.dp))
                     TextButtonLike(
-                        text = "确定",
+                        text = stringResource(R.string.okay),
                         primary = true,
                         onClick = {
                             val p = pm
@@ -820,8 +819,8 @@ internal fun AliveGroupSheet(
             ) {
                 // ① 息屏样式：下拉，无 summary
                 AliveStyleRow(
-                    title = "息屏样式",
-                    options = ALIVE_STYLE_LABELS,
+                    title = stringResource(R.string.aod_style),
+                    options = ALIVE_STYLE_LABELS.map { stringResource(it) },
                     selectedIndex = g?.style ?: AliveStore.STYLE_QIHANG,
                     enabled = idle,
                     onSelect = { index ->
@@ -856,7 +855,7 @@ internal fun AliveGroupSheet(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "AOD与锁屏一致",
+                                text = stringResource(R.string.aod_match),
                                 style = MiuixTheme.textStyles.headline1,
                                 // 不可点时标题跟着变淡（2026-11-09 用户要求）——
                                 // 只让开关置灰的话，文字看着还能点
@@ -867,7 +866,7 @@ internal fun AliveGroupSheet(
                                 },
                             )
                             Text(
-                                text = "仅在留光样式生效",
+                                text = stringResource(R.string.glow_only),
                                 style = MiuixTheme.textStyles.body2,
                                 // ⚠️ **不要 `copy(alpha = 1f)`**（2026-11-10 用户对比 miuix
                                 //    标准 `SwitchRow` 发现）：`onSurfaceVariantSummary` 本身就是
@@ -914,7 +913,7 @@ internal fun AliveGroupSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "桌面与锁屏一致",
+                            text = stringResource(R.string.home_match),
                             style = MiuixTheme.textStyles.headline1,
                             modifier = Modifier.weight(1f),
                         )
@@ -939,7 +938,7 @@ internal fun AliveGroupSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 AliveDepthButton(
-                    text = "计算锁屏景深",
+                    text = stringResource(R.string.lock_compute),
                     tint = MiuixTheme.colorScheme.primary,
                     enabled = idle && hasLock && !hasSubject,
                     running = runningTask == "compute",
@@ -947,7 +946,7 @@ internal fun AliveGroupSheet(
                     onClick = { computeDepth() },
                 )
                 AliveDepthButton(
-                    text = "删除锁屏景深",
+                    text = stringResource(R.string.lock_delete),
                     tint = MiuixTheme.colorScheme.error,
                     enabled = idle && hasSubject,
                     running = runningTask == "delete",
@@ -972,10 +971,10 @@ internal fun AliveGroupSheet(
             ) {
                 Text(
                     text = when {
-                        maskBusy -> "处理中…"
+                        maskBusy -> stringResource(R.string.processing)
                         // 导入遮罩后产出锁屏主体，以 lockSubject 判断是否更换。
-                        g?.lockSubject != null -> "更换锁屏的遮罩或主体"
-                        else -> "导入锁屏的遮罩或主体"
+                        g?.lockSubject != null -> stringResource(R.string.lock_change)
+                        else -> stringResource(R.string.lock_import)
                     },
                     style = MiuixTheme.textStyles.button,
                 )
@@ -1302,7 +1301,7 @@ private fun AliveDepthButton(
         ),
     ) {
         Text(
-            text = if (running) "处理中…" else text,
+            text = if (running) stringResource(R.string.processing) else text,
             style = MiuixTheme.textStyles.button,
             maxLines = 1,
         )

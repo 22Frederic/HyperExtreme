@@ -360,6 +360,27 @@ void main() {
 }
 """
 
+    // FBO 和两个 EGL 窗口同向。底图位图的 Y 翻转只在生成共享帧时做一次。
+    const val FRAME_VERT = """
+attribute vec2 aPos;
+varying vec2 vFrame;
+void main() {
+    vFrame = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+"""
+
+    const val FRAME_FRAG = """
+precision highp float;
+varying vec2 vFrame;
+uniform sampler2D uColor;
+uniform bool uForeground;
+void main() {
+    vec4 frame = texture2D(uColor, vFrame);
+    gl_FragColor = uForeground ? vec4(frame.rgb * frame.a, frame.a) : vec4(frame.rgb, 1.0);
+}
+"""
+
     /**
      * 片元着色器（**无字符串插值，可以是 const val**）。
      *
@@ -370,6 +391,12 @@ void main() {
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uFrom;
+#ifdef RASTER_IMAGE_DEPTH
+uniform sampler2D uFromMask;
+uniform sampler2D uToMask;
+// 0 为不透明背景，1 为 TextureView 预乘前景，2 保留完整 RGB 和独立覆盖率。
+uniform int uImageOutput;
+#endif
 uniform sampler2D uTo;
 // xy = uv 缩放，zw = uv 平移。用来做 **cover**：按比例铺满屏幕、多出来的居中裁掉。
 // from / to 两张图比例可能不同，所以各带一套。
@@ -478,7 +505,7 @@ vec4 sampleDisperseFine(sampler2D tex, vec4 uvRect, vec2 uv0, float s) {
 
 void main() {
     vec2 uv = vUv;
-    // 方向与主体层（`RasterOverlay.AGSL`）**逐字一致**：dir>0 ⇒ uv.x。
+    // 背景和主体共用擦除方向：dir>0 ⇒ uv.x。
     // 2026-11-06 修正：之前写成 (1 − uv.x)，与主体层相反（真机发现背景反了、主体是对的）。
     float e = (uDir > 0.5) ? uv.x : (1.0 - uv.x);
 
@@ -541,7 +568,17 @@ void main() {
         }
     }
     // 压暗只乘 RGB（AOD 用；`Transaction#setColor` 在 HyperOS 上会发白，已封死）。
-    gl_FragColor = vec4(c * uDim, 1.0);
+    vec4 frame = vec4(c * uDim, 1.0);
+#ifdef RASTER_IMAGE_DEPTH
+    // 折射后的中心坐标决定轮廓，色散只影响 RGB。先混合两张遮罩，再对最终颜色预乘。
+    if (uImageOutput != 0) {
+        float fromAlpha = texture2D(uFromMask, ruv * uFromUv.xy + uFromUv.zw).a;
+        float toAlpha = texture2D(uToMask, ruv * uToUv.xy + uToUv.zw).a;
+        frame.a = mix(toAlpha, fromAlpha, mixFactor);
+        if (uImageOutput == 1) frame.rgb *= frame.a;
+    }
+#endif
+    gl_FragColor = frame;
 }
 """
 }

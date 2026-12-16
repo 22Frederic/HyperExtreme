@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,9 +37,9 @@ internal const val DeveloperBilibiliUrl = "https://space.bilibili.com/204757951"
  * 文案 2026-12-04 按用户要求统一成 `GitHub`（原注释写「照抄 Github、不要纠正」，已作废）。
  */
 private val PlatformEntries = listOf(
-    "打开GitHub" to DeveloperGithubUrl,
-    "打开哔哩哔哩" to DeveloperBilibiliUrl,
-    "打开酷安" to DeveloperCoolapkUrl,
+    R.string.github to DeveloperGithubUrl,
+    R.string.bilibili to DeveloperBilibiliUrl,
+    R.string.coolapk to DeveloperCoolapkUrl,
 )
 
 /**
@@ -58,8 +60,8 @@ internal fun PlatformDialog(
     show: Boolean,
     onDismissRequest: () -> Unit,
     onPick: (String) -> Unit,
-    title: String = "选择平台",
-    entries: List<Pair<String, String>> = PlatformEntries,
+    title: String = stringResource(R.string.platform),
+    entries: List<Pair<Int, String>> = PlatformEntries,
 ) {
     AppGlassDialog(
         title = title,
@@ -82,7 +84,7 @@ internal fun PlatformDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = label,
+                        text = stringResource(label),
                         style = MiuixTheme.textStyles.main,
                         modifier = Modifier.weight(1f),
                     )
@@ -95,7 +97,7 @@ internal fun PlatformDialog(
                 horizontalArrangement = Arrangement.End,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()

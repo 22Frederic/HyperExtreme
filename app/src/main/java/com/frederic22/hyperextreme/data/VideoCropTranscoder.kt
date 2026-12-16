@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.media.MediaCodec
@@ -251,7 +252,7 @@ internal object VideoCropTranscoder {
             ),
             ok = false,
         )
-        return Result(false, 0, 0, "HEVC：${hevc.msg}；AVC：${avc.msg}", System.currentTimeMillis() - t0)
+        return Result(false, 0, 0, ctx.getString(R.string.codec_error, hevc.msg, avc.msg), System.currentTimeMillis() - t0)
     }
 
     private fun runOnce(
@@ -292,7 +293,7 @@ internal object VideoCropTranscoder {
                         break
                     }
                 }
-                if (track < 0 || inFmt == null) return Result(false, msg = "没有视频轨")
+                if (track < 0 || inFmt == null) return Result(false, msg = ctx.getString(R.string.missing_track))
                 extractor!!.selectTrack(track)
                 extractor!!.seekTo(inUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
@@ -356,7 +357,7 @@ internal object VideoCropTranscoder {
 
                 while (!outputDone) {
                     if (System.currentTimeMillis() > deadline) {
-                        return Result(false, msg = "超时（${TIMEOUT_MS}ms）")
+                        return Result(false, msg = ctx.getString(R.string.codec_timeout, TIMEOUT_MS))
                     }
 
                     // ── 喂解码器（到 outMs 就发 EOS） ──
@@ -407,7 +408,7 @@ internal object VideoCropTranscoder {
                                         ),
                                         ok = false,
                                     )
-                                    return Result(false, msg = "等 SurfaceTexture 帧超时")
+                                    return Result(false, msg = ctx.getString(R.string.frame_timeout))
                                 }
                                 st.updateTexImage()
                                 st.getTransformMatrix(stMatrix)
@@ -472,8 +473,8 @@ internal object VideoCropTranscoder {
                         ok = false,
                     )
                 }
-                if (frames <= 0) return Result(false, msg = "一帧都没解出来")
-                if (!muxStarted) return Result(false, msg = "编码器没有输出格式")
+                if (frames <= 0) return Result(false, msg = ctx.getString(R.string.empty_video))
+                if (!muxStarted) return Result(false, msg = ctx.getString(R.string.missing_format))
 
                 if (muxStarted) runCatching { muxer!!.stop() }
                 runCatching { muxer!!.release() }
@@ -485,14 +486,14 @@ internal object VideoCropTranscoder {
                 runCatching { decoderSurface.release() }
                 runCatching { st.release() }
 
-                if (!tmp.isFile || tmp.length() <= 0L) return Result(false, msg = "产物为空")
+                if (!tmp.isFile || tmp.length() <= 0L) return Result(false, msg = ctx.getString(R.string.output_empty))
                 runCatching { out.delete() }
-                if (!tmp.renameTo(out)) return Result(false, msg = "改名失败")
+                if (!tmp.renameTo(out)) return Result(false, msg = ctx.getString(R.string.rename_error))
 
                 Log.i(TAG, "视频裁剪完成：${outW}×$outH，$frames 帧，${mime.substringAfterLast('/')}")
                 return Result(true, outW, outH)
             }
-            return Result(false, msg = "打不开视频")
+            return Result(false, msg = ctx.getString(R.string.open_failed))
         } catch (t: Throwable) {
             // 落盘：release 包在 HyperOS 上 `Log` 被白名单挡掉，只有文件能事后看。
             RunLog.append(

@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
@@ -89,7 +91,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
 
     fun openAodSettings() {
         if (!AodState.openSettings(ctx)) {
-            Toast.makeText(ctx, "无法打开系统息屏设置，请手动前往", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, ctx.getString(R.string.open_aod_failed), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -203,7 +205,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
         // 光栅在这里是要 toast 的（「正在应用的组合无法编辑」），别静默 ——
         // 静默会让人以为卡坏了（2026-11-08 用户反馈漏抄）。
         if (item != null && item.id == activeId) {
-            Toast.makeText(ctx, "正在应用的壁纸无法编辑", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, ctx.getString(R.string.wallpaper_busy), Toast.LENGTH_SHORT).show()
             return
         }
         editing = if (item == null) AliveStore.create(ctx) else item
@@ -248,7 +250,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 if (version.usable) prefs.setAliveWallpaperFp(version.value)
             }
         }.apply { isDaemon = true }.start()
-        Toast.makeText(ctx, "Alive壁纸已生效", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, ctx.getString(R.string.alive_on), Toast.LENGTH_LONG).show()
     }
 
     fun apply(item: AliveItem) {
@@ -277,7 +279,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
     fun clearActive() {
         if (activeId.isEmpty()) return
         haptic()
-        AliveControl.disable(ctx, "Alive壁纸已关闭")
+        AliveControl.disable(ctx, ctx.getString(R.string.alive_off))
         activeId = ""
     }
 
@@ -314,7 +316,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
         scope.launch {
             val n = withContext(Dispatchers.IO) { AliveStore.deleteAll(ctx) }
             reload++
-            Toast.makeText(ctx, "已清除 $n 项组合", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, ctx.getString(R.string.sets_deleted, n), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -344,7 +346,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                         aliveCrop = it.coverCrop,
                         // 状态胶囊（2026-11-13 用户要求）：息屏样式名称与弹窗共用。
                         // 判据就是组里存的 `style`，默认 `STYLE_QIHANG`。
-                        badge = ALIVE_STYLE_LABELS.getOrElse(it.style) { ALIVE_STYLE_LABELS.first() },
+                        badge = stringResource(ALIVE_STYLE_LABELS.getOrElse(it.style) { ALIVE_STYLE_LABELS.first() }),
                     )
                 },
                 initialPage = if (items.isEmpty()) 0 else 1,
@@ -366,7 +368,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                     when {
                         g == null -> Unit
                         g.id == activeId ->
-                            Toast.makeText(ctx, "请先取消应用", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, ctx.getString(R.string.remove_first), Toast.LENGTH_SHORT).show()
                         else -> {
                             haptic()
                             pendingDelete = g
@@ -386,9 +388,9 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             val isActive = selected != null && selected.id == activeId
             val label = when {
-                selected == null -> "新组合"
-                isActive -> "取消应用"
-                else -> "应用"
+                selected == null -> stringResource(R.string.new_set)
+                isActive -> stringResource(R.string.unapply)
+                else -> stringResource(R.string.apply_wallpaper)
             }
             val bg by animateColorAsState(
                 targetValue = if (isActive) {
@@ -455,7 +457,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             SwitchRow(
-                title = "Alive壁纸锁屏景深",
+                title = stringResource(R.string.alive_depth),
                 checked = lockDepth,
                 onCheckedChange = { on ->
                     lockDepth = on
@@ -464,7 +466,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                     if (activeId.isNotEmpty()) {
                         Toast.makeText(
                             ctx,
-                            "应用范围将在下一次应用时生效",
+                            ctx.getString(R.string.next_apply),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -473,8 +475,8 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             // 「非全屏 AOD 连续过渡」：与上面同一张卡（用户要求放在锁屏景深下面）。
             // 改完立即推属性；`AliveDesktopAod.refresh()` 会在下次 startInternal 时读新值。
             SwitchRow(
-                title = "非全屏AOD连续过渡",
-                summary = "如果该选项造成系统行为异常，请关闭",
+                title = stringResource(R.string.aod_transition),
+                summary = stringResource(R.string.disable_if_issues),
                 checked = deskAod,
                 onCheckedChange = { on ->
                     deskAod = on
@@ -483,7 +485,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                     if (activeId.isNotEmpty()) {
                         Toast.makeText(
                             ctx,
-                            "应用范围将在下一次应用时生效",
+                            ctx.getString(R.string.next_apply),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -499,7 +501,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             BasicComponent(
-                title = "打开系统息屏设置页",
+                title = stringResource(R.string.aod_settings),
                 summary = null,
                 titleColor = BasicComponentColors(
                     color = MiuixTheme.colorScheme.primary,
@@ -522,7 +524,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             BasicComponent(
-                title = "清除所有Alive壁纸组合",
+                title = stringResource(R.string.clear_alive),
                 summary = null,
                 titleColor = BasicComponentColors(
                     color = MiuixTheme.colorScheme.error,
@@ -538,8 +540,8 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
 
     // 删除确认（常驻组合树、用 show 控制 —— 条件包裹会让 miuix 的退出动画播不出来）
     AppGlassDialog(
-        title = "删除此组合？",
-        summary = "组合内的图片缓存将被删除",
+        title = stringResource(R.string.delete_set),
+        summary = stringResource(R.string.delete_images),
         show = pendingDelete != null,
         onDismissRequest = { pendingDelete = null },
     ) {
@@ -551,7 +553,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         pendingDelete = null
                         dismissState?.invoke()
@@ -559,7 +561,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "确认",
+                    text = stringResource(R.string.delete_confirm),
                     danger = true,
                     onClick = {
                         pendingDelete?.let { deleteItem(it) }
@@ -571,11 +573,11 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
     }
 
     AppGlassDialog(
-        title = "请确认",
+        title = stringResource(R.string.please_confirm),
         summary = if (activeId.isNotEmpty()) {
-            "所有Alive壁纸组合内的图片缓存将被清除。当前 Alive壁纸正在运行，点击“清除”后将自动关闭替换。"
+            stringResource(R.string.delete_alive_running)
         } else {
-            "所有Alive壁纸组合内的图片缓存将被清除。"
+            stringResource(R.string.delete_alive_info)
         },
         show = showClearAll,
         onDismissRequest = { showClearAll = false },
@@ -588,7 +590,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         showClearAll = false
                         dismissState?.invoke()
@@ -596,7 +598,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "清除",
+                    text = stringResource(R.string.delete_action),
                     danger = true,
                     onClick = {
                         showClearAll = false

@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.spatial
 
+import com.frederic22.hyperextreme.R
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -202,7 +203,7 @@ internal object SpatialDepth {
             dir.mkdirs()
             val tmp = File(dir, "$SOURCE_NAME.tmp")
             (ctx.contentResolver.openInputStream(uri)
-                ?: error("openInputStream 返回 null（uri=$uri）")).use { ins ->
+                ?: error(ctx.getString(R.string.stream_null, uri))).use { ins ->
                 FileOutputStream(tmp).use { fos -> ins.copyTo(fos, 1 shl 16) }
             }
             if (!tmp.renameTo(out)) {
@@ -310,7 +311,7 @@ internal object SpatialDepth {
         infer.recycle()
         val chw = buf.chw
         if (chw.size != 3 * n) {  // 尺寸变了（池未重建的极端情况）
-            error("NCHW 缓冲尺寸不符：${chw.size} != ${3 * n}")
+            error(ctx.getString(R.string.bad_buffer, chw.size, 3 * n))
         }
         for (i in 0 until n) {
             val c = pixels[i]
@@ -342,7 +343,7 @@ internal object SpatialDepth {
                     val info = tensor.info as TensorInfo
                     oh = info.shape[1].toInt()
                     ow = info.shape[2].toInt()
-                    check(ow > 0 && oh > 0) { "推理输出尺寸异常：${ow}×$oh" }
+                    check(ow > 0 && oh > 0) { ctx.getString(R.string.bad_output, ow, oh) }
                     Log.i(TAG, "推理输出 ${ow}×$oh（输入 ${iw}×$ih）")
                     val fb = tensor.floatBuffer
                     depth = if (ow * oh == buf.n) buf.depth else FloatArray(ow * oh)
@@ -527,7 +528,7 @@ internal object SpatialDepth {
             FileOutputStream(tmp).use { outs -> ins.copyTo(outs) }
         }
         if (dst.exists()) dst.delete()
-        check(tmp.renameTo(dst)) { "模型落盘失败：${dst.absolutePath}" }
+        check(tmp.renameTo(dst)) { ctx.getString(R.string.save_model, dst.absolutePath) }
         okMark.writeText(dst.length().toString())
         Log.i(TAG, "模型已拷到 ${dst.absolutePath}（${dst.length()} 字节）")
         return dst
@@ -537,7 +538,7 @@ internal object SpatialDepth {
     private fun sha16(ctx: Context, uri: Uri): String {
         val md = MessageDigest.getInstance("SHA-256")
         val input = ctx.contentResolver.openInputStream(uri)
-            ?: error("无法打开图片（openInputStream 返回 null，uri=$uri）")
+            ?: error(ctx.getString(R.string.open_image, uri))
         input.use { ins ->
             val buf = ByteArray(1 shl 16)
             while (true) {
@@ -555,10 +556,10 @@ internal object SpatialDepth {
     private fun decodeScaled(ctx: Context, uri: Uri, wantShort: Int): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         val boundsStream = ctx.contentResolver.openInputStream(uri)
-            ?: error("无法打开图片（bounds openInputStream 返回 null，uri=$uri）")
+            ?: error(ctx.getString(R.string.open_bounds, uri))
         boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
         Log.i(TAG, "decode: uri=$uri 原图 ${bounds.outWidth}×${bounds.outHeight} 目标短边=$wantShort")
-        check(bounds.outWidth > 0 && bounds.outHeight > 0) { "图片解码失败" }
+        check(bounds.outWidth > 0 && bounds.outHeight > 0) { ctx.getString(R.string.decode_image) }
         // 同 `SpatialLayers.decodeToSize`：跳采样只控内存（不做低通，本身就是混叠源），
         // 精确缩放交给 `SpatialResample`（有抗混叠）。`wantShort` 只用于日志对照。
         val sample = SpatialResample.decodeSample(bounds.outWidth, bounds.outHeight)
@@ -568,6 +569,6 @@ internal object SpatialDepth {
         }
         return ctx.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, opts)
-        } ?: error("图片解码失败（openInputStream 返回 null，uri=$uri）")
+        } ?: error(ctx.getString(R.string.decode_source, uri))
     }
 }

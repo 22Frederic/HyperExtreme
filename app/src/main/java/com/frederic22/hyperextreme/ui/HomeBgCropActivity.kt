@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -301,7 +302,7 @@ private fun HomeBgCropScreen(
             .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
     ) {
     PreviewCardScaffold(
-        title = "显示区域",
+        title = stringResource(R.string.visible_area),
         onBack = handleBack,
         screen = aliveScreen,
         cardAspect = if (paper) AliveCrop.PAPER_ASPECT else null,
@@ -316,7 +317,7 @@ private fun HomeBgCropScreen(
                 }
                 android.widget.Toast.makeText(
                     ctx,
-                    if (ok) "显示区域已保存" else "保存失败",
+                    if (ok) ctx.getString(R.string.area_saved) else ctx.getString(R.string.save_error),
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
                 onClose()
@@ -333,7 +334,7 @@ private fun HomeBgCropScreen(
                 modifier = Modifier.width(RESET_BUTTON_WIDTH),
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
-                Text(text = "恢复默认", style = MiuixTheme.textStyles.button)
+                Text(text = stringResource(R.string.reset_default), style = MiuixTheme.textStyles.button)
             }
         },
     ) {
@@ -441,7 +442,7 @@ private fun HomeBgCropScreen(
                     ) {
                         Image(
                             painter = painterResource(R.drawable.ic_alive_desktop_blur),
-                            contentDescription = "模糊",
+                            contentDescription = stringResource(R.string.blur),
                             colorFilter = ColorFilter.tint(Color.White.copy(alpha = if (blurEnabled) 1f else 0.65f)),
                             modifier = Modifier.size(24.dp),
                         )
@@ -456,7 +457,7 @@ private fun HomeBgCropScreen(
     // 结构与配色照「清除所有光栅壁纸组合」那个确认框；`danger = true` 是官方 `Destructive`
     //（淡底 + 红字），不是旧版的红底白字。
     AppGlassDialog(
-        title = "放弃更改？",
+        title = stringResource(R.string.discard_changes),
         summary = null,
         show = showDiscard,
         onDismissRequest = { showDiscard = false },
@@ -469,7 +470,7 @@ private fun HomeBgCropScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         showDiscard = false
                         dismissState?.invoke()
@@ -477,7 +478,7 @@ private fun HomeBgCropScreen(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "放弃",
+                    text = stringResource(R.string.discard),
                     danger = true,
                     onClick = {
                         showDiscard = false

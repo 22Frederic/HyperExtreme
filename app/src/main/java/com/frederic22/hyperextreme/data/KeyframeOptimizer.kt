@@ -161,7 +161,7 @@ internal object KeyframeOptimizer {
                         idxOk, 0, 0, 0, if (idxOk) "ok" else "alpha 索引写入失败",
                     )
                 } else if (group.depthFileOf(video)?.isFile == true) {
-                    RasterStore.buildAlphaVideo(group, video, allKeyframes = true)
+                    RasterStore.buildAlphaVideo(ctx, group, video, allKeyframes = true)
                 } else {
                     // alpha 存在但不是全 I 帧、depth 又已经被删（2026-11-30 的新常态）⇒
                     // 没有源可转了。旧版本生成的 alpha 会落到这里，让用户重算一次景深即可。

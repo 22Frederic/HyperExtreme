@@ -349,6 +349,13 @@ internal class VideoFrameSource(
      *
      * `updateTexImage()` 非阻塞：队列里有新帧就换，没有就保持上一帧。所以每帧无脑调它即可。
      */
+    override var textureIdx = -1
+        private set
+
+    override fun listenForFrames(handler: Handler, notify: () -> Unit) {
+        stex.setOnFrameAvailableListener({ notify() }, handler)
+    }
+
     override fun updateTexture() {
         // **看门狗**（2026-11-28）：目标帧还没到位就再推一次 pump。
         // `schedulePump()` 是原子去重的，每帧调用也只会在空闲时投一次，不会淹掉解码队列；
@@ -357,6 +364,9 @@ internal class VideoFrameSource(
         runCatching {
             stex.updateTexImage()
             stex.getTransformMatrix(texMatrix)
+            // 普通轨以帧号作为微秒 PTS，SurfaceTexture 时间戳单位为纳秒。
+            val frame = stex.timestamp / 1000L
+            textureIdx = if (decodedIdx >= 0 && frame in 0L until frameCount.toLong()) frame.toInt() else -1
         }.onFailure {
             // ⚠️ 上一版这里**静默吞异常**，导致"纹理一直不更新、解码器 release 阻塞、
             // out=1 全黑"完全没法排查（Java 异常不打 logcat 就什么都看不见）。
@@ -370,6 +380,7 @@ internal class VideoFrameSource(
     }
 
     override fun release() {
+        runCatching { stex.setOnFrameAvailableListener(null) }
         runCatching { codec.stop() }
         runCatching { codec.release() }
         runCatching { surface.release() }

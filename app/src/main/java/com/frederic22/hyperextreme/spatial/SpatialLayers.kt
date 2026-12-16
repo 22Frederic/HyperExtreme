@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.spatial
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -442,7 +443,7 @@ internal object SpatialLayers {
 
         // 一、深度图（尺寸就是层图尺寸）
         val depthBmp = BitmapFactory.decodeFile(File(depthDir, "depth.png").absolutePath)
-            ?: error("深度图读取失败（${depthDir}/depth.png）")
+            ?: error(ctx.getString(R.string.read_depth, depthDir))
         val w = depthBmp.width
         val h = depthBmp.height
         val n = w * h
@@ -2230,7 +2231,7 @@ internal object SpatialLayers {
         }
         val raw = ctx.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, opts)
-        } ?: error("原图解码失败")
+        } ?: error(ctx.getString(R.string.decode_original))
         return if (raw.width == w && raw.height == h) raw else {
             // 双立方 + 抗混叠（PIL 口径，2026-11-01 用户指定）。实测 RMSE 1.27，
             // 双线性 2.78、原来的 createScaledBitmap 3.49。层图 RGB 是直接显示的，

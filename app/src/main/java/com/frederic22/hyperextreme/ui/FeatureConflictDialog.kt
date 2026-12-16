@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +40,7 @@ internal fun FeatureConflictDialog(
     onConfirmClose: () -> Unit,
 ) {
     AppGlassDialog(
-        title = "功能冲突提醒",
+        title = stringResource(R.string.feature_conflict),
         summary = summary,
         show = show,
         onDismissRequest = onDismissRequest,
@@ -51,7 +53,7 @@ internal fun FeatureConflictDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()
@@ -59,7 +61,7 @@ internal fun FeatureConflictDialog(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "关闭",
+                    text = stringResource(R.string.turn_off),
                     primary = true,
                     onClick = {
                         onConfirmClose()

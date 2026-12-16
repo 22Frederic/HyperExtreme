@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
@@ -369,7 +371,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             // `LiveWallpaperChange` 会**静默 finish**（startActivity 不抛异常），
             // 用户看到的就是「点了一下，什么都没发生」。
             if (!DynamicWallpaperPermission.allowed(ctx)) {
-                Toast.makeText(ctx, "请先给予模块“动态壁纸服务”权限", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, ctx.getString(R.string.live_permission), Toast.LENGTH_LONG).show()
                 DynamicWallpaperPermission.openSettings(ctx)
                 return
             }
@@ -378,7 +380,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                 g.mirror,
             )
             SpatialServiceMode.openPicker(ctx, RasterWallpaperService::class.java)
-            Toast.makeText(ctx, "请在系统服务页设置生效范围", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, ctx.getString(R.string.system_scope), Toast.LENGTH_LONG).show()
         } else {
             // 景深开关随「应用」一起下发（生效中改它只写 prefs，下一次应用才生效 —— 与空间壁纸同语义）。
             // 「左右镜像展示」是组级属性 ⇒ 跟着这一组一起推（2026-11-13）。
@@ -401,7 +403,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             // 范围文案取自 `prefs`（生效中改范围是下次替换才推，这里读到的就是将要生效的值）。
             Toast.makeText(
                 ctx,
-                "光栅壁纸已生效（${scopeLabel(prefs.rasterScope)}）",
+                ctx.getString(R.string.raster_on, scopeLabel(ctx, prefs.rasterScope)),
                 Toast.LENGTH_LONG,
             ).show()
         }
@@ -434,12 +436,12 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
         // 转码只要几秒，所以先提示、转完自动续跑，不让用户再点一次。
         val video = g.video
         if (video != null && !KeyframeOptimizer.isPlayable(g, video)) {
-            AppToast.show(ctx, "正在优化视频性能，完成后自动应用", long = true)
+            AppToast.show(ctx, ctx.getString(R.string.optimizing_apply), long = true)
             KeyframeOptimizer.ensure(ctx, g, video) { ok, why ->
                 if (ok) {
                     applyGroup(g)
                 } else {
-                    AppToast.show(ctx, "视频性能优化失败，无法应用", long = true)
+                    AppToast.show(ctx, ctx.getString(R.string.optimize_failed), long = true)
                     RunLog.append(
                         ctx,
                         "光栅壁纸 · 视频性能优化",
@@ -507,13 +509,13 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                 prefs.setRasterWallpaperFp("")
                 activeId = ""
                 serviceTargetId = ""
-                Toast.makeText(ctx, "已恢复到系统默认壁纸", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, ctx.getString(R.string.restored), Toast.LENGTH_LONG).show()
             }
             return
         }
         // hook 模式与「换壁纸自动关闭」共用同一个收口（`RasterControl`）：
         // 清 activeId + 清基准 + 推属性，SystemUI 轮询到 active=0 自己拆层。
-        RasterControl.disable(ctx, "光栅壁纸已关闭")
+        RasterControl.disable(ctx, ctx.getString(R.string.raster_off))
         activeId = ""
     }
 
@@ -588,7 +590,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
         scope.launch {
             val n = withContext(Dispatchers.IO) { RasterStore.deleteAll(ctx) }
             reload++
-            Toast.makeText(ctx, "已清除 $n 项组合", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, ctx.getString(R.string.sets_deleted, n), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -639,9 +641,9 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                             // 「视频 6s」—— 秒数**向上取整**（6001ms 显示 7s），
                             // 老组没记过时长（0）就只显示「视频」。
                             val ms = g.videoDurationMs
-                            if (ms > 0) "视频 ${(ms + 999) / 1000}s" else "视频"
+                            if (ms > 0) stringResource(R.string.video_duration, (ms + 999) / 1000) else stringResource(R.string.video)
                         } else {
-                            "${g.items.size}张 镜像${if (mirrorOn) "开" else "关"}"
+                            stringResource(if (mirrorOn) R.string.mirror_on else R.string.mirror_off, g.items.size)
                         },
                     )
                 },
@@ -663,7 +665,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                     when {
                         g == null -> Unit
                         g.id == inUseId ->
-                            Toast.makeText(ctx, "正在应用的组合无法编辑", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, ctx.getString(R.string.set_busy), Toast.LENGTH_SHORT).show()
                         else -> openSheet(g)
                     }
                 },
@@ -674,7 +676,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                     when {
                         g == null -> Unit
                         g.id == inUseId ->
-                            Toast.makeText(ctx, "请先取消应用", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, ctx.getString(R.string.remove_first), Toast.LENGTH_SHORT).show()
                         else -> {
                             haptic()
                             pendingDelete = g
@@ -707,11 +709,11 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             // 不能只看 id 指针 —— 用户可能从系统壁纸页把壁纸换回去了。
             val secondary = if (serviceMode) serviceRunning else isActive
             val label = when {
-                selected == null -> "新组合"
-                serviceMode -> if (serviceRunning) "恢复默认" else "跳转系统页"
+                selected == null -> stringResource(R.string.new_set)
+                serviceMode -> if (serviceRunning) stringResource(R.string.reset_default) else stringResource(R.string.open_system)
                 // 「正在使用」改成可点的「取消应用」（用户 2026-11-03）。
-                isActive -> "取消应用"
-                else -> "应用"
+                isActive -> stringResource(R.string.unapply)
+                else -> stringResource(R.string.apply_wallpaper)
             }
             // 提示色 ⇄ 常态：颜色**叠化**过去（用户 2026-11-03），不是硬切。
             // 已应用那套 = **正常按钮色（灰底）+ 提示色文字**，表示这是次要的"取消"操作。
@@ -790,8 +792,8 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             DropdownRow(
-                title = "挂载模式",
-                options = RASTER_MOUNT_MODE_LABELS,
+                title = stringResource(R.string.mount),
+                options = RASTER_MOUNT_MODE_LABELS.map { stringResource(it) },
                 selectedIndex = mountMode.coerceIn(0, RASTER_MOUNT_MODE_LABELS.lastIndex),
                 // 运行中锁死（两条闭环：LSPosed 必须先点「取消应用」；服务模式必须先点
                 // 「恢复默认」）—— 与空间壁纸页同一语义。
@@ -809,8 +811,8 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                 },
             )
             DropdownRow(
-                title = "光栅壁纸生效范围",
-                options = RASTER_SCOPE_LABELS,
+                title = stringResource(R.string.raster_scope),
+                options = RASTER_SCOPE_LABELS.map { stringResource(it) },
                 selectedIndex = scopeChoice.coerceIn(0, RASTER_SCOPE_LABELS.lastIndex),
                 // 系统壁纸服务模式下范围由系统壁纸页决定 ⇒ 变灰，但值保留（照搬空间壁纸那套）。
                 enabled = mountMode == RASTER_MOUNT_LSPOSED,
@@ -824,14 +826,14 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                     if (inUseId.isNotEmpty()) {
                         Toast.makeText(
                             ctx,
-                            "应用范围将在下一次替换时生效",
+                            ctx.getString(R.string.next_replace),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
                 },
             )
             SwitchRow(
-                title = "光栅壁纸锁屏景深",
+                title = stringResource(R.string.raster_depth),
                 checked = lockDepth,
                 enabled = mountMode == RASTER_MOUNT_LSPOSED,
                 onCheckedChange = { on ->
@@ -841,7 +843,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                     if (inUseId.isNotEmpty()) {
                         Toast.makeText(
                             ctx,
-                            "应用范围将在下一次替换时生效",
+                            ctx.getString(R.string.next_replace),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -851,7 +853,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             // 开 = 静止后补完当前一擦；关 = **停在两张之间不动**。
             // 两种挂载模式都有效 ⇒ 不灰（服务版走 target 的 `settle`）。
             SwitchRow(
-                title = "停顿时就近归位",
+                title = stringResource(R.string.snap),
                 checked = settle,
                 onCheckedChange = { on ->
                     settle = on
@@ -865,8 +867,8 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             // 0 = 默认（纯擦除）/ 1 = 条纹玻璃（擦除带内一维条纹折射 + 色散 + 棱线明暗）。
             // 两种挂载模式都有效 ⇒ 不灰；**无 summary**（用户明确）。
             DropdownRow(
-                title = "过渡效果",
-                options = RASTER_TRANSITION_LABELS,
+                title = stringResource(R.string.transition),
+                options = RASTER_TRANSITION_LABELS.map { stringResource(it) },
                 selectedIndex = transitionChoice.coerceIn(0, RASTER_TRANSITION_LABELS.lastIndex),
                 onSelect = { index ->
                     transitionChoice = index
@@ -881,11 +883,11 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             // 直接复用视差页那套 `ParallaxSliderRow`（同名同量程同默认，避免两处口径漂移）。
             // 两种挂载模式都有效（服务版也吃这个值）⇒ 不灰。
             ParallaxSliderRow(
-                title = "最大幅度角度",
+                title = stringResource(R.string.max_angle),
                 text = "${maxAngle}°",
                 // 视频组的满量程角走 vivo 同构（`RasterGlCore.videoEndAngleRad`，按视频时长算），
                 // 这个滑块**只服务图片光栅**（2026-11-29 用户要求在这里写明）。
-                summary = "仅在应用图片时生效",
+                summary = stringResource(R.string.images_only),
                 value = maxAngle.toFloat(),
                 range = MaskPrefs.RASTER_ANGLE_MIN.toFloat()..MaskPrefs.RASTER_ANGLE_MAX.toFloat(),
                 steps = sliderSteps(
@@ -900,7 +902,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                     if (inUseId.isNotEmpty()) {
                         Toast.makeText(
                             ctx,
-                            "应用范围将在下一次替换时生效",
+                            ctx.getString(R.string.next_replace),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -928,7 +930,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             insideMargin = PaddingValues(0.dp),
         ) {
             BasicComponent(
-                title = "清除所有光栅壁纸组合",
+                title = stringResource(R.string.clear_raster),
                 summary = null,
                 titleColor = BasicComponentColors(
                     color = MiuixTheme.colorScheme.error,
@@ -972,11 +974,9 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
     RasterClearAllDialog(
         show = showClearAll,
         summary = when {
-            serviceRunning -> "所有光栅壁纸组合内的图片与视频缓存将被清除。当前光栅壁纸正在运行，" +
-                "点击“清除”后将自动恢复到系统默认壁纸。"
-            inUseId.isNotEmpty() -> "所有光栅壁纸组合内的图片与视频缓存将被清除。当前光栅壁纸正在运行，" +
-                "点击“清除”后将自动关闭替换。"
-            else -> "所有光栅壁纸组合内的图片与视频缓存将被清除。"
+            serviceRunning -> stringResource(R.string.raster_reset)
+            inUseId.isNotEmpty() -> stringResource(R.string.raster_stop)
+            else -> stringResource(R.string.raster_info)
         },
         onDismissRequest = { showClearAll = false },
         onConfirm = {
@@ -1018,9 +1018,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             showMountWarn = false
             commitMountMode(RASTER_MOUNT_SERVICE)
         },
-        summary = "作为系统壁纸服务加载时，光栅壁纸锁屏景深不可用，锁屏时钟不支持柔光玻璃效果，" +
-            "生效范围请在点击“跳转系统页”后在系统壁纸服务页进行选择。" +
-            "如需关闭，请在锁屏编辑自行更换壁纸或点击“恢复默认”。",
+        summary = stringResource(R.string.raster_warn),
     )
 
     // 功能冲突弹窗（常驻组合树、用 show 控制 —— 条件包裹会让退出动画播不出来）。
@@ -1061,8 +1059,8 @@ private fun DeleteRasterDialog(
     onConfirm: () -> Unit,
 ) {
     AppGlassDialog(
-        title = "删除此组合？",
-        summary = if (hasVideo) "组合内的视频缓存将被删除" else "组合内的图片缓存将被删除",
+        title = stringResource(R.string.delete_set),
+        summary = if (hasVideo) stringResource(R.string.delete_video_cache) else stringResource(R.string.delete_images),
         show = show,
         onDismissRequest = onDismissRequest,
     ) {
@@ -1074,7 +1072,7 @@ private fun DeleteRasterDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()
@@ -1082,7 +1080,7 @@ private fun DeleteRasterDialog(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "确认",
+                    text = stringResource(R.string.delete_confirm),
                     danger = true,
                     onClick = {
                         onConfirm()
@@ -1111,7 +1109,7 @@ private fun RasterClearAllDialog(
     onConfirm: () -> Unit,
 ) {
     AppGlassDialog(
-        title = "请确认",
+        title = stringResource(R.string.please_confirm),
         summary = summary,
         show = show,
         onDismissRequest = onDismissRequest,
@@ -1124,7 +1122,7 @@ private fun RasterClearAllDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()
@@ -1132,7 +1130,7 @@ private fun RasterClearAllDialog(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "清除",
+                    text = stringResource(R.string.delete_action),
                     danger = true,
                     onClick = {
                         onConfirm()
@@ -1145,7 +1143,7 @@ private fun RasterClearAllDialog(
 }
 
 /** 「参数调整」里「挂载模式」的选项（照空间壁纸页，2026-11-03 整套搬来）。 */
-private val RASTER_MOUNT_MODE_LABELS = listOf("LSPosed", "系统壁纸服务（免Root）")
+private val RASTER_MOUNT_MODE_LABELS = listOf(R.string.lsposed, R.string.service_mode)
 
 /** 挂载模式里 LSPosed 的下标（值与 [MaskPrefs.RASTER_MOUNT_LSPOSED] 同一份，防漂移）。 */
 private const val RASTER_MOUNT_LSPOSED = MaskPrefs.RASTER_MOUNT_LSPOSED
@@ -1154,15 +1152,15 @@ private const val RASTER_MOUNT_LSPOSED = MaskPrefs.RASTER_MOUNT_LSPOSED
 private const val RASTER_MOUNT_SERVICE = MaskPrefs.RASTER_MOUNT_SERVICE
 
 /** 「光栅壁纸生效范围」的选项（锁屏 / 桌面 / 全局）。 */
-private val RASTER_SCOPE_LABELS = listOf("锁屏", "桌面", "全局")
+private val RASTER_SCOPE_LABELS = listOf(R.string.lock_screen, R.string.home_screen, R.string.both_screens)
 
 /** 「过渡效果」五档：0 默认 / 1 条纹 / 2 磨砂 / 3 条纹（扭曲变形）/ 4 细线玻璃。 */
 private val RASTER_TRANSITION_LABELS =
-    listOf("默认", "条纹玻璃", "磨砂玻璃", "条纹玻璃（扭曲变形）", "细线玻璃")
+    listOf(R.string.default_effect, R.string.ribbed, R.string.frosted, R.string.distorted, R.string.fine_glass)
 
 /** 取值 → 文案；越界时回退到默认档（锁屏），绝不抛。与空间壁纸页同名同语义。 */
-private fun scopeLabel(v: Int): String =
-    RASTER_SCOPE_LABELS.getOrElse(v) { RASTER_SCOPE_LABELS[0] }
+private fun scopeLabel(ctx: android.content.Context, v: Int): String =
+    ctx.getString(RASTER_SCOPE_LABELS.getOrElse(v) { RASTER_SCOPE_LABELS[0] })
 
 /**
  * 状态胶囊已移到 `CoverItem.badge` + `RasterCardParts.CoverBadge`（2026-11-13）：

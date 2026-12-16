@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +49,7 @@ internal object UpdateRestart {
         if (mode == 2) {
             restart(context.applicationContext, automatic = true)
         } else {
-            if (closed.isNotEmpty()) AppToast.show(context, closeMessage(), long = true)
+            if (closed.isNotEmpty()) AppToast.show(context, closeMessage(context), long = true)
             asking = mode == 0
         }
     }
@@ -59,8 +60,8 @@ internal object UpdateRestart {
         if (asking) restart(context.applicationContext, automatic = false)
     }
 
-    private fun closeMessage() =
-        "检测到HyperExtreme更新，${closed.joinToString("、") { it.label }}已自动关闭"
+    private fun closeMessage(app: Context) =
+        app.getString(R.string.update_closed, closed.joinToString(app.getString(R.string.list_separator)) { app.getString(it.labelRes) })
 
     private fun restart(app: Context, automatic: Boolean) {
         if (running) return
@@ -68,18 +69,18 @@ internal object UpdateRestart {
         asking = false
         scope.launch {
             try {
-                val (successes, failures) = execute()
+                val (successes, failures) = execute(app)
                 val merge = automatic && closed.isNotEmpty()
                 if (failures.isEmpty()) {
                     val message = when {
-                        !automatic -> "全部重启完成"
-                        merge -> "${closeMessage()}，全部作用域自动重启"
-                        else -> "全部作用域自动重启完成"
+                        !automatic -> app.getString(R.string.restarted)
+                        merge -> app.getString(R.string.merged_restart, closeMessage(app))
+                        else -> app.getString(R.string.auto_restarted)
                     }
                     AppToast.show(app, message, long = merge)
                 } else {
-                    if (merge) AppToast.show(app, closeMessage(), long = true)
-                    if (successes > 0) AppToast.show(app, "部分重启完成")
+                    if (merge) AppToast.show(app, closeMessage(app), long = true)
+                    if (successes > 0) AppToast.show(app, app.getString(R.string.partial_restart))
                     AppToast.show(app, failures.joinToString("\n"), long = true)
                 }
             } finally {
@@ -88,15 +89,15 @@ internal object UpdateRestart {
         }
     }
 
-    private suspend fun execute(): Pair<Int, List<String>> {
-        if (!RootShell.isAvailable()) return 0 to listOf("作用域重启失败，原因没有 Root 权限")
+    private suspend fun execute(app: Context): Pair<Int, List<String>> {
+        if (!RootShell.isAvailable()) return 0 to listOf(app.getString(R.string.restart_no_root))
         if (closed.isNotEmpty()) {
             val published = withTimeoutOrNull(8000) {
                 HookWallpaperControl.awaitPublished()
                 true
             } == true
             if (!published || !closed.all { isDisabled(it) }) {
-                return 0 to listOf("作用域重启失败，原因壁纸关闭状态未同步")
+                return 0 to listOf(app.getString(R.string.restart_sync))
             }
             // 旧 Hook 每 250ms 检查一次停止指令。没有撤层回执，仍需先重建壁纸父层。
             delay(500)
@@ -111,9 +112,9 @@ internal object UpdateRestart {
             }
         }
         for (target in targets) {
-            val result = AppRestarter.restartForUpdate(target) ?: continue
+            val result = AppRestarter.restartForUpdate(app, target) ?: continue
             if (result.ok) successes++
-            else failures += "${target.label}重启失败，原因${result.reason ?: "未知"}"
+            else failures += app.getString(R.string.restart_reason, app.getString(target.labelRes), result.reason ?: app.getString(R.string.unknown))
         }
         return successes to failures
     }

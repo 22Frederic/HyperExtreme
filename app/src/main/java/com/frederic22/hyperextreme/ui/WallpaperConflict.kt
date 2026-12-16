@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import com.frederic22.hyperextreme.data.AliveControl
 import com.frederic22.hyperextreme.data.MaskPrefs
@@ -37,12 +39,12 @@ internal data class RunningWallpaper(
     val mode: WallpaperMode,
 ) {
     /** 弹窗文案里用的名字（用户 2026-11-04：正在运行的名字要对）。 */
-    val label: String
+    val labelRes: Int
         get() = when (chain) {
-            WallpaperChain.PARALLAX -> "视差壁纸"
-            WallpaperChain.SPATIAL -> "空间壁纸"
-            WallpaperChain.RASTER -> "光栅壁纸"
-            WallpaperChain.ALIVE -> "Alive壁纸"
+            WallpaperChain.PARALLAX -> R.string.parallax
+            WallpaperChain.SPATIAL -> R.string.spatial
+            WallpaperChain.RASTER -> R.string.raster
+            WallpaperChain.ALIVE -> R.string.alive
         }
 }
 
@@ -181,13 +183,14 @@ internal object WallpaperConflict {
     }
 
     /** 弹窗正文：「当前**XX**已生效，应用**YY**需先关闭」。 */
+    @androidx.compose.runtime.Composable
     fun summary(other: RunningWallpaper, self: WallpaperChain): String {
         val selfLabel = when (self) {
-            WallpaperChain.PARALLAX -> "视差壁纸"
-            WallpaperChain.SPATIAL -> "空间壁纸"
-            WallpaperChain.RASTER -> "光栅壁纸"
-            WallpaperChain.ALIVE -> "Alive壁纸"
+            WallpaperChain.PARALLAX -> R.string.parallax
+            WallpaperChain.SPATIAL -> R.string.spatial
+            WallpaperChain.RASTER -> R.string.raster
+            WallpaperChain.ALIVE -> R.string.alive
         }
-        return "当前${other.label}已生效，应用${selfLabel}需先关闭"
+        return stringResource(R.string.conflict_text, stringResource(other.labelRes), stringResource(selfLabel))
     }
 }

@@ -36,8 +36,8 @@ android {
         applicationId = "com.frederic22.hyperextreme"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1139000
-        versionName = "1.1.3"
+        versionCode = 1151000
+        versionName = "1.1.5 Beta1"
 
         ndk {
             abiFilters += "arm64-v8a"

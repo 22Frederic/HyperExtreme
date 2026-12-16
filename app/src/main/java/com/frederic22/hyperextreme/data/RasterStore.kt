@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -889,10 +890,10 @@ internal object RasterStore {
         crop: SpatialCrop.Crop = SpatialCrop.DEFAULT,
     ): VideoImport {
         val meta = VideoCropTranscoder.probe(ctx, uri)
-            ?: return VideoImport("", 0, 0, 0, null, "读不到视频信息")
-        if (!meta.valid) return VideoImport("", meta.durationMs, 0, 0, null, "视频没有画面轨")
+            ?: return VideoImport("", 0, 0, 0, null, ctx.getString(R.string.video_info))
+        if (!meta.valid) return VideoImport("", meta.durationMs, 0, 0, null, ctx.getString(R.string.no_track))
         if (meta.durationMs < MIN_VIDEO_MS) {
-            return VideoImport("", meta.durationMs, meta.dispW, meta.dispH, null, "视频太短（至少 1 秒）")
+            return VideoImport("", meta.durationMs, meta.dispW, meta.dispH, null, ctx.getString(R.string.too_short))
         }
 
         // 区间夹在 [0, 原片时长] 内，且至少 1 秒（裁剪页已经夹过，这里再兜一层 —— 传进来的
@@ -936,17 +937,17 @@ internal object RasterStore {
                 ),
                 ok = false,
             )
-            VideoCropTranscoder.Result(false, msg = t.message ?: "未知异常")
+            VideoCropTranscoder.Result(false, msg = t.message ?: ctx.getString(R.string.exception_unknown))
         }
         if (!r.ok) {
             runCatching { dst.delete() }
-            return VideoImport("", meta.durationMs, meta.dispW, meta.dispH, null, "裁剪失败：${r.msg}")
+            return VideoImport("", meta.durationMs, meta.dispW, meta.dispH, null, ctx.getString(R.string.crop_failed, r.msg))
         }
         val cover = runCatching { firstFrame(dst) }.getOrNull()
         if (cover == null) {
             runCatching { dst.delete() }
             return VideoImport(
-                name, meta.durationMs, r.width, r.height, null, "视频解不出首帧（编码不支持？）",
+                name, meta.durationMs, r.width, r.height, null, ctx.getString(R.string.video_frame),
             )
         }
         // 时长报**截出来的那段**（不是原片）—— 二级页胶囊「视频 Xs」要显示它
@@ -1048,17 +1049,18 @@ internal object RasterStore {
      * **阻塞**，调用方必须在 IO 线程。
      */
     fun buildAlphaVideo(
+        ctx: Context,
         group: RasterGroup,
         video: String,
         allKeyframes: Boolean = false,
         source: File? = group.depthFileOf(video),
     ): DepthVideoTranscoder.Result {
         val depth = source
-            ?: return DepthVideoTranscoder.Result(false, 0, 0, 0, "组路径异常")
-        if (!depth.isFile) return DepthVideoTranscoder.Result(false, 0, 0, 0, "景深文件不存在")
+            ?: return DepthVideoTranscoder.Result(false, 0, 0, 0, ctx.getString(R.string.bad_group))
+        if (!depth.isFile) return DepthVideoTranscoder.Result(false, 0, 0, 0, ctx.getString(R.string.no_depth_file))
         val out = group.alphaFileOf(video)
-            ?: return DepthVideoTranscoder.Result(false, 0, 0, 0, "组路径异常")
-        val r = DepthVideoTranscoder.transcode(depth, out, allKeyframes)
+            ?: return DepthVideoTranscoder.Result(false, 0, 0, 0, ctx.getString(R.string.bad_group))
+        val r = DepthVideoTranscoder.transcode(ctx, depth, out, allKeyframes)
         // 全关键帧的 alpha 也写一份样本索引 ⇒ 渲染器能直读，倒放才不会被它拖慢
         if (r.ok && allKeyframes) {
             runCatching { KeyframeTranscoder.writeIndex(out, group.alphaIndexFileOf(video)!!) }
@@ -1086,15 +1088,15 @@ internal object RasterStore {
         // 源：**全 I 帧**（2026-11-29 起裁剪直出，`kfOrMain` 对旧数据仍优先 `.kf.mp4`）。
         // 全 I 帧没有 P/B 依赖链、每帧独立解码 ⇒ 喂 `video_segment` 比普通 GOP 快。
         val src = group.keyframeFileOf(video)?.takeIf { it.isFile } ?: File(group.dir, video)
-        if (!src.isFile) return "源视频不存在"
+        if (!src.isFile) return ctx.getString(R.string.source_missing)
         val t0 = System.currentTimeMillis()
         // 交换目录换成 `Android/media/<pkg>`（2026-12-02）：
         // `Android/data/<pkg>` 在系统升级后对其它应用**不可达**（即使 aod 有
         // MANAGE_EXTERNAL_STORAGE）⇒ aod 的 `listFiles` 一直返回 null、worker 静默空转。
         // `Android/media` 是 Android 11+ 特意保留的公开区，双方都能读写。
-        val mediaRoot = ctx.getExternalMediaDirs()?.firstOrNull() ?: return "外部存储不可用"
+        val mediaRoot = ctx.getExternalMediaDirs()?.firstOrNull() ?: return ctx.getString(R.string.no_storage)
         val dir = File(mediaRoot, "vseg")
-        if (!dir.isDirectory && !dir.mkdirs()) return "无法创建交换目录"
+        if (!dir.isDirectory && !dir.mkdirs()) return ctx.getString(R.string.exchange_error)
         // 清残留（2026-12-02）：aod 可能在 App 超时之后才写完产物，目录里会攒下 60MB+ 的
         // 孤儿 `_in.mp4` / `_depth.mp4`（用户实测「只生成一次却有两个 depth」就是两轮 token
         // 各写了一份）。只清 10 分钟前的，正在处理的绝不碰。
@@ -1106,7 +1108,7 @@ internal object RasterStore {
             }?.forEach { it.delete() }
         }
 
-        var lastErr = "超时：aod 侧没有响应"
+        var lastErr = ctx.getString(R.string.aod_timeout)
         // 记录每轮「aod 是否就绪」：root 唤醒这条链到底通不通，失败时也能事后看。
         val notes = ArrayList<String>(MAX_DEPTH_ROUNDS + 1)
         val deadlineAll = System.currentTimeMillis() + VIDEO_DEPTH_TIMEOUT_MS
@@ -1133,7 +1135,7 @@ internal object RasterStore {
                 // 先写 .tmp 再 rename：aod 只认 `.json`，避免读到写了一半的文件。
                 val tmp = File(dir, "$token.tmp")
                 tmp.writeText(payload.toString())
-                if (!tmp.renameTo(req)) return "请求写入失败（磁盘不可写？）"
+                if (!tmp.renameTo(req)) return ctx.getString(R.string.request_write)
 
                 val roundDeadline = minOf(deadlineAll, System.currentTimeMillis() + DEPTH_ROUND_MS)
                 while (System.currentTimeMillis() < roundDeadline) {
@@ -1141,13 +1143,13 @@ internal object RasterStore {
                         val r = runCatching { JSONObject(result.readText()) }.getOrNull()
                         if (r != null && r.optString("token") == token) {
                             if (!r.optBoolean("ok")) {
-                                lastErr = r.optString("msg").ifEmpty { "生成失败（aod 未给出原因）" }
+                                lastErr = r.optString("msg").ifEmpty { ctx.getString(R.string.no_aod_reason) }
                                 settled = true
                                 break
                             }
-                            val dst = output.depthFileOf(video) ?: return "组路径异常"
+                            val dst = output.depthFileOf(video) ?: return ctx.getString(R.string.bad_group)
                             if (!outFile.isFile || outFile.length() == 0L) {
-                                lastErr = "产物为空"
+                                lastErr = ctx.getString(R.string.output_empty)
                                 settled = true
                                 break
                             }
@@ -1163,7 +1165,7 @@ internal object RasterStore {
                                     " && chmod 666 '${dst.absolutePath}'",
                             )
                             if (!cp.ok || !dst.isFile || dst.length() == 0L) {
-                                lastErr = "产物复制失败：${cp.output.take(100)}"
+                                lastErr = ctx.getString(R.string.copy_result, cp.output.take(100))
                                 settled = true
                                 break
                             }
@@ -1175,14 +1177,14 @@ internal object RasterStore {
                                     "源 ${src.name}（${src.length() / 1024} KB）",
                                 ),
                             )
-                            return if (dst.isFile) null else "产物写入失败"
+                            return if (dst.isFile) null else ctx.getString(R.string.write_output)
                         }
                     }
                     Thread.sleep(250)
                 }
-                if (!settled) lastErr = "第 $round 轮超时（aod 未给出结果）"
+                if (!settled) lastErr = ctx.getString(R.string.round_timeout, round)
             } catch (t: Throwable) {
-                lastErr = "请求失败：${t.message}"
+                lastErr = ctx.getString(R.string.request_failed, t.message)
             } finally {
                 runCatching { req.delete() }
                 runCatching { result.delete() }

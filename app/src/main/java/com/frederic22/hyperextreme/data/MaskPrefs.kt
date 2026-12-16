@@ -511,6 +511,22 @@ class MaskPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_AOD_EFFECT_ON, value).commit()
     }
 
+    // ─────────────────────── 状态栏跟随（测试功能，2026-12-15） ───────────────────────
+
+    /**
+     * 「状态栏跟随」开关，**默认关**（测试功能，后续版本可能会移除）。
+     *
+     * 打开后由 `com.android.systemui` 侧（`hook/BarFollowMirror`）消费：过渡动画时把状态栏快照
+     * 挂到任务状态栏容器下跟随应用视图缩放/位移，原栏隐藏并做淡入淡出。
+     * 跨进程走 [StatusBarFollowFlag]。
+     */
+    val statusBarFollowOn: Boolean
+        get() = prefs.getBoolean(KEY_STATUS_BAR_FOLLOW, false)
+
+    fun setStatusBarFollowOn(value: Boolean) {
+        prefs.edit().putBoolean(KEY_STATUS_BAR_FOLLOW, value).commit()
+    }
+
     // ─────────────────────── LOGO 调整（2026-12-02） ───────────────────────
 
     /**
@@ -1271,6 +1287,8 @@ class MaskPrefs(context: Context) {
         const val KEY_LOCKSCREEN_BUTTON_TOP = "lockscreen_button_on_top"
         /** 「AOD 壁纸模糊」主开关（2026-12-06，默认关）。 */
         const val KEY_AOD_EFFECT_ON = "aod_effect_on"
+        /** 「状态栏跟随」（测试功能，2026-12-15，默认关）。 */
+        const val KEY_STATUS_BAR_FOLLOW = "statusbar_follow_on"
         /** 「LOGO 调整」：我的设置页开关（2026-12-02，默认关）。 */
         const val KEY_LOGO_SETTINGS_ON = "logo_settings_on"
         /** 「LOGO 调整」：系统更新页开关（2026-12-02，默认关）。 */

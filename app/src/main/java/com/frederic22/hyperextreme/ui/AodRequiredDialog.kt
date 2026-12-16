@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,8 +36,8 @@ internal fun AodRequiredDialog(
     onJump: () -> Unit,
 ) {
     AppGlassDialog(
-        title = "Alive壁纸应用提示",
-        summary = "AOD未开启，请先开启AOD再使用。你可以点击“跳转”快速到达系统息屏设置页。",
+        title = stringResource(R.string.aod_prompt),
+        summary = stringResource(R.string.enable_aod),
         show = show,
         onDismissRequest = onDismissRequest,
     ) {
@@ -47,7 +49,7 @@ internal fun AodRequiredDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()
@@ -55,7 +57,7 @@ internal fun AodRequiredDialog(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "跳转",
+                    text = stringResource(R.string.open_aod),
                     primary = true,
                     onClick = {
                         onJump()

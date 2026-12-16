@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,7 +27,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 「功能提醒」弹窗 —— 切到**系统壁纸服务（免 Root）**模式时弹一次（2026-10-30）。
  *
  * 两套壁纸**共用这一个组件**，正文由 [summary] 传入（结构完全一致，只换名词与按钮名）：
- * * 空间壁纸：默认值 [DEFAULT_MOUNT_MODE_WARN]（2026-10-31 用户给的原话）；
+ * * 空间壁纸：默认值 资源默认值（2026-10-31 用户给的原话）；
  * * 光栅壁纸：同结构，`空间壁纸 → 光栅壁纸`、`跳转到服务页设置 → 跳转系统页`、
  *   `恢复到系统默认壁纸 → 恢复默认`（2026-11-04 用户要求「抄完整」，**不许删句**）。
  *
@@ -44,10 +46,10 @@ internal fun MountModeWarnDialog(
     onNoMoreWarnChange: (Boolean) -> Unit,
     onDismissRequest: () -> Unit,
     onConfirm: () -> Unit,
-    summary: String = DEFAULT_MOUNT_MODE_WARN,
+    summary: String = stringResource(R.string.spatial_warn),
 ) {
     AppGlassDialog(
-        title = "功能提醒",
+        title = stringResource(R.string.notice),
         summary = summary,
         show = show,
         onDismissRequest = onDismissRequest,
@@ -70,7 +72,7 @@ internal fun MountModeWarnDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "以后不再弹出该弹窗",
+                    text = stringResource(R.string.dont_ask),
                     style = MiuixTheme.textStyles.main,
                     modifier = Modifier.weight(1f),
                 )
@@ -87,7 +89,7 @@ internal fun MountModeWarnDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()
@@ -95,7 +97,7 @@ internal fun MountModeWarnDialog(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "确认",
+                    text = stringResource(R.string.confirm),
                     primary = true,
                     onClick = {
                         onConfirm()
@@ -106,14 +108,3 @@ internal fun MountModeWarnDialog(
         }
     }
 }
-
-/**
- * 空间壁纸的默认正文（2026-10-31 用户给的原话）。
- *
- * 一整段、不换行（换行由 `WindowDialog` 自己折）。光栅壁纸传自己的那段
- * （见 `RasterWallpaperPage`），版式与勾选框完全一致。
- */
-private const val DEFAULT_MOUNT_MODE_WARN =
-    "作为系统壁纸服务加载时，空间壁纸锁屏景深不可用，锁屏时钟不支持柔光玻璃效果，" +
-        "生效范围请在点击“跳转系统页”后在系统壁纸服务页进行选择。" +
-        "如需关闭，请在锁屏编辑自行更换壁纸或点击“恢复默认”。"

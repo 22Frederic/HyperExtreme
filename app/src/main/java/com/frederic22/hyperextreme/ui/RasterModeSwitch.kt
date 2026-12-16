@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +38,7 @@ import kotlin.math.roundToInt
 internal enum class RasterMode { Image, Video }
 
 /** TabRow 的两段文案（顺序 = `RasterMode.ordinal`）。 */
-private val MODE_TABS = listOf("图片", "视频")
+private val MODE_TABS = listOf(R.string.images, R.string.video)
 
 /**
  * 「图片 / 视频」切换条。
@@ -69,7 +71,7 @@ internal fun RasterModeTabRow(
 ) {
     if (backdrop != null) {
         GlassSegmentedTabRow(
-            tabs = MODE_TABS,
+            tabs = MODE_TABS.map { stringResource(it) },
             selectedIndex = selected,
             onSelect = onSelect,
             backdrop = backdrop,
@@ -124,7 +126,7 @@ private fun FlatSegmentedTabRow(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = label,
+                        text = stringResource(label),
                         style = MiuixTheme.textStyles.subtitle,
                         color = contentColor,
                     )

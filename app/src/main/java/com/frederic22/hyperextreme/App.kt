@@ -121,6 +121,8 @@ class App : Application() {
             // 「AOD 壁纸模糊」（2026-12-06）：同样是 `debug.*` 属性、不持久化，
             // 重启后靠这里补回，否则 SystemUI 侧的 hook 读不到值 ⇒ AOD 不会模糊。
             AodEffectFlag.push(prefs.aodEffectOn)
+            // 「状态栏跟随」（测试功能，2026-12-15）：同样是不持久化的 `debug.*` 属性，启动补推。
+            com.frederic22.hyperextreme.data.StatusBarFollowFlag.push(prefs.statusBarFollowOn)
             // 开关开着但图可能失效（重装/换图）——启动时再推一次给 miwallpaper。
             if (prefs.parallaxCoverDesktop) {
                 Thread { runCatching { ParallaxFeed.push(this) } }.apply { isDaemon = true }.start()
@@ -159,7 +161,7 @@ class App : Application() {
                 if (!on) {
                     runCatching {
                         if (MaskPrefs(this).aliveActiveId.isNotEmpty()) {
-                            AliveControl.disable(this, "息屏显示已关闭，Alive壁纸已自动关闭")
+                            AliveControl.disable(this, getString(R.string.aod_alive_off))
                         }
                     }
                 }

@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.util.Size
@@ -367,7 +369,7 @@ internal fun NewCard(
             ) {
                 Icon(
                     imageVector = AddIcon,
-                    contentDescription = "新建",
+                    contentDescription = stringResource(R.string.create_new),
                     tint = MiuixTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(cardW * ADD_ICON_RATIO),
                 )

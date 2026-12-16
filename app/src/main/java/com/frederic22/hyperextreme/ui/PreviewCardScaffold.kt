@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.View
@@ -239,7 +241,7 @@ internal fun PreviewCardScaffold(
             GlassIconButtonWithFeedback(onClick = onBack, fill = BUTTON_GLASS_FILL) {
                 Icon(
                     imageVector = ChevronBackwardIcon,
-                    contentDescription = "返回",
+                    contentDescription = stringResource(R.string.back),
                     tint = Color.White,
                     // **光学居中**（用户 2026-11-29）：箭头是三角形结构，数学居中时视觉重心
                     // 会偏右、看着"往右坠"⇒ 往左挪一点才和圆形玻璃钮同心。偏移量固定 1dp
@@ -352,12 +354,13 @@ internal fun GlassIconButtonWithFeedback(
  */
 @Composable
 private fun PreviewCheckIcon() {
+    val done = stringResource(R.string.done)
     // 恒定白色：圆钮是浅色玻璃 + 白图标（2026-11-27 用户要求）。
     val tint = Color.White
     Canvas(
         modifier = Modifier
             .size(24.dp)
-            .semantics { contentDescription = "完成" },
+            .semantics { contentDescription = done },
     ) {
         val stroke = 2.dp.toPx()
         val path = Path().apply {

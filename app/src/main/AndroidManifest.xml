@@ -42,6 +42,7 @@
       所以「占大内存」只发生在生成的那几十秒里，不是常驻。
     -->
     <application
+        android:localeConfig="@xml/locales_config"
         android:name=".App"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="false"
@@ -86,6 +87,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="locale|layoutDirection|screenLayout"
             android:exported="true"
             android:windowSoftInputMode="adjustResize" />
 

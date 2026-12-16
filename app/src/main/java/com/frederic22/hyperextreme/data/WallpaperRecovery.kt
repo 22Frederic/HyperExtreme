@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.os.Bundle
 import com.frederic22.hyperextreme.data.HookWallpaperControl.Chain
@@ -45,7 +46,7 @@ internal object WallpaperRecovery {
             if (active.any { expected[it.ordinal] != prefs.hookWallpaperGeneration(it) }) return "newer"
             for (chain in active) {
                 HookWallpaperControl.disable(
-                    ctx, chain, "因系统界面重启，${chain.label}已自动关闭", expected[chain.ordinal],
+                    ctx, chain, ctx.getString(R.string.recovery_off, ctx.getString(chain.labelRes)), expected[chain.ordinal],
                 )
             }
             Chain.entries.map(prefs::hookWallpaperGeneration)

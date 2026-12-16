@@ -42,6 +42,10 @@ internal interface VideoSource {
     /** 纹理里现在躺着的是哪一帧（−1 = 还没有）。 */
     val decodedIdx: Int
 
+    /** GL 实际取得的纹理帧号，仅供诊断。 */
+    val textureIdx: Int
+    fun listenForFrames(handler: Handler, notify: () -> Unit)
+
     /** 请求显示第 [idx] 帧，**立刻返回**。 */
     fun requestFrame(idx: Int)
 
@@ -108,7 +112,7 @@ internal class IndexedVideoSource(
     private var seqCounter = 0
 
     /** `seq % RING` → 真实帧号。深度 256 足够覆盖在途样本。 */
-    private val seqRing = IntArray(RING)
+    private val seqRing = java.util.concurrent.atomic.AtomicIntegerArray(RING)
 
     private val pumpScheduled = AtomicBoolean(false)
 
@@ -143,7 +147,7 @@ internal class IndexedVideoSource(
                     )
                 }
                 val seq = (bufferInfo.presentationTimeUs / PTS_STEP_US).toInt()
-                val frameIdx = seqRing[seq and (RING - 1)]
+                val frameIdx = seqRing.get(seq and (RING - 1))
                 if (frameIdx < 0) {
                     mc.releaseOutputBuffer(index, false)
                     return
@@ -324,16 +328,28 @@ internal class IndexedVideoSource(
         schedulePump()
     }
 
+    override var textureIdx = -1
+        private set
+
+    override fun listenForFrames(handler: Handler, notify: () -> Unit) {
+        stex.setOnFrameAvailableListener({ notify() }, handler)
+    }
+
     override fun updateTexture() {
         // 看门狗：目标没到位就再推一次（原子去重，不会堆积）
         if (decodedIdx != requestedIdx) schedulePump()
         runCatching {
             stex.updateTexImage()
             stex.getTransformMatrix(texMatrix)
+            // 索引轨用单调序号作 PTS，经同一张表映射回素材帧号。
+            val seq = stex.timestamp / (1000L * PTS_STEP_US)
+            textureIdx = if (decodedIdx < 0 || seq !in 0L..Int.MAX_VALUE.toLong()) -1
+                else seqRing.get(seq.toInt() and (RING - 1))
         }
     }
 
     override fun release() {
+        runCatching { stex.setOnFrameAvailableListener(null) }
         runCatching { codec.stop() }
         runCatching { codec.release() }
         runCatching { surface.release() }
@@ -410,7 +426,7 @@ internal class IndexedVideoSource(
             toAnnexB(buf, size)
             val seq = seqCounter++
             if (seq == 0) HookRuntime.log("$label：首帧已转 Annex-B（$size 字节）")
-            seqRing[seq and (RING - 1)] = target
+            seqRing.set(seq and (RING - 1), target)
             // 提交前把 position 归零：读满后 position == size，归零消除实现差异。
             buf.position(0)
             // pts 用 **1ms 步进**（不是 1µs）：全 I 帧不依赖参考链，但把所有帧的 pts

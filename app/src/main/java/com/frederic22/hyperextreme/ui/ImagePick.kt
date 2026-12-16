@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.R
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -160,7 +161,7 @@ internal object ImagePick {
         PickResult.Empty -> {
             if (mode(ctx) == MaskPrefs.IMAGE_PICK_PHOTO) {
                 setMode(ctx, MaskPrefs.IMAGE_PICK_FILE)
-                AppToast.show(ctx, "相册组件返回失败，已自动改为文件管理组件，请重新选择")
+                AppToast.show(ctx, ctx.getString(R.string.picker_retry))
             }
             emptyList()
         }

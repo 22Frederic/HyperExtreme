@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -317,7 +319,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
             .then(if (pageBackdrop != null) Modifier.layerBackdrop(pageBackdrop) else Modifier),
     ) {
     PreviewCardScaffold(
-        title = "显示区域",
+        title = stringResource(R.string.visible_area),
         onBack = handleBack,
         onConfirm = {
             doubleTap.cancel()
@@ -331,7 +333,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
                     // 正在应用的那张本来就点不进来（页面层拦掉了），
                     // 能改的都是"下一次应用才生效"的卡 —— 不需要再解释生效时机
                     //（2026-11-05 用户要求）。
-                    if (ok) "显示区域已保存" else "保存失败",
+                    if (ok) ctx.getString(R.string.area_saved) else ctx.getString(R.string.save_error),
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
                 onClose()
@@ -352,7 +354,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
                 modifier = Modifier.width(RESET_BUTTON_WIDTH),
                 colors = ButtonDefaults.buttonColorsPrimary(),
             ) {
-                Text(text = "恢复默认", style = MiuixTheme.textStyles.button)
+                Text(text = stringResource(R.string.reset_default), style = MiuixTheme.textStyles.button)
             }
         },
     ) {
@@ -445,7 +447,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
     // 结构与配色与 `HomeBgCropActivity` / 「清除所有光栅壁纸组合」那一套完全一致：
     // `danger = true` 是官方 `Destructive`（淡底 + 红字），不是旧版的红底白字。
     AppGlassDialog(
-        title = "放弃更改？",
+        title = stringResource(R.string.discard_changes),
         summary = null,
         show = showDiscard,
         onDismissRequest = { showDiscard = false },
@@ -458,7 +460,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         showDiscard = false
                         dismissState?.invoke()
@@ -466,7 +468,7 @@ private fun CropScreen(key: String, onClose: () -> Unit) {
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "放弃",
+                    text = stringResource(R.string.discard),
                     danger = true,
                     onClick = {
                         showDiscard = false

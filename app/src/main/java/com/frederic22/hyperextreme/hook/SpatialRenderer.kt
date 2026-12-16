@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.SurfaceTexture
+import java.util.concurrent.atomic.AtomicLong
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -134,7 +136,7 @@ internal object SpatialRenderer {
     // 1. 判据不是「全局档 + 同一张壁纸」，而是**系统景深开关**：
     //    · 景深开 ⇒ 系统走 `setWallpaperSyncBlur`（`ViewRootImpl#setWallpaperBlur`，**窗口级**，
     //      糊"窗口背后"的一切 ⇒ 我们挂在壁纸 leash 上的两层也跟着糊）
-    //      ＋ `applyDepthMiBlurEffect`（前景层 self blur，含我们插进去的 AGSL 主体）；
+    //      ＋ `applyDepthMiBlurEffect`（前景层 self blur，含我们插进去的 前景主体）；
     //    · 景深关 ⇒ 改走 `updateKeyguardWallpaperRatio`（miwallpaper 只糊它自己那个 BBQ 子层
     //      ⇒ 我们完全没被糊）。
     //    `setWallpaperBlur` 作用在窗口上，**与 leash 有几条无关** —— 旧判据站不住。
@@ -373,53 +375,6 @@ internal object SpatialRenderer {
     @Volatile private var runningCropScale = 1f
     @Volatile private var runningCropOffX = 0f
     @Volatile private var runningCropOffY = 0f
-
-    /** 选择性融合的深度差阈值 —— AGSL 侧必须与 GL 用同一个值。 */
-    internal fun dkThreshold(): Float = DK_TH
-
-    /**
-     * 当前「显示区域」的三个 uniform：`[scale, offsetX, offsetY]`。
-     *
-     * 景深主体层（[SpatialOverlay]）必须用**同一组**值给自己的两路采样做仿射，
-     * 否则背景被裁、主体不裁 ⇒ 主体整体错位。
-     * 和 [geometry] 一样：同一帧只读一次，两个 uniform 共用。
-     */
-    internal fun cropUniforms(): FloatArray =
-        floatArrayOf(runningCropScale, runningCropOffX, runningCropOffY)
-
-    /**
-     * 当前姿态对应的 `uShift`（已按 span 归一化）—— 与 [drawScene] 里那行**同一公式**：
-     *
-     * ```
-     * uShift = (nx · PAN_RAD / spanX, np · PAN_RAD / spanY)
-     * ```
-     *
-     * 主体 View（AGSL）必须用这个值，不能自己算 —— 一处口径不同就是主体与背景错位。
-     */
-    internal fun currentShift(spanX: Float, spanY: Float): FloatArray {
-        val nx = (yaw / FULL_SCALE_RAD).coerceIn(-1f, 1f)
-        val np = (pitch / FULL_SCALE_RAD).coerceIn(-1f, 1f)
-        return floatArrayOf(nx * PAN_RAD / spanX, np * PAN_RAD / spanY)
-    }
-
-    /**
-     * 几何参数：`[kX, kY, spanX, spanY, screenW, screenH]`；未启动 / 尺寸未知返回 null。
-     *
-     * ⚠️ 这里与 [drawScene] 里那段**必须是同一份算法**（2026-10-29）。
-     * 主体的 AGSL 版本靠它算球面映射，两边一旦各写一遍就会漂移，主体与背景错位。
-     *
-     * 2026-10-30（v1.5.82）：算法本体搬到 [SpatialGlCore.geometry] —— 现在
-     * **本文件两处 + 系统壁纸服务链**三方共用同一份，物理上不可能再漂。
-     */
-    internal fun geometry(): FloatArray? {
-        val w = screenW
-        val h = screenH
-        val lw = layerW
-        val lh = layerH
-        if (w <= 0 || h <= 0 || lw <= 0 || lh <= 0) return null
-        val g = SpatialGlCore.geometry(w, h, lw, lh)
-        return floatArrayOf(g.kx, g.ky, g.spanX, g.spanY, w.toFloat(), h.toFloat())
-    }
 
     // ───────────────────── 解锁淡出（2026-10-28） ─────────────────────
     //
@@ -924,13 +879,8 @@ internal object SpatialRenderer {
         val v = dim.coerceIn(0f, 1f)
         if (kotlin.math.abs(v - aodDim) < 1e-4f) return
         aodDim = v
-        // 内容变了 ⇒ 必须重绘；`requestDraw` 顺带把 AGSL 主体也 invalidate 一次，
-        // 它从 [aodDimValue] 读同一个值，两边亮度永远同步。
         requestDraw(force = true)
     }
-
-    /** 给 [SpatialOverlay] 的 AGSL 用：与 GL **同一个**压暗值。 */
-    internal fun aodDimValue(): Float = aodDim
 
     /**
      * 回锁屏 / 重新亮屏：把 alpha 复位到 1。
@@ -2127,9 +2077,6 @@ internal object SpatialRenderer {
         lastDrawnYaw = yaw
         lastDrawnPitch = pitch
         hasDrawn = true
-        // **前景主体跟着同一个节拍重绘**（2026-10-29 Step 5）。
-        // 放在死区与节流之后 ⇒ 静止时两边都不动；冻结期上面已经 return ⇒ 两边一起冻。
-        runCatching { SpatialOverlay.onAttitudeChanged() }
         handler?.post {
             if (runningKey == null) return@post
             runCatching { drawAllFrames() }
@@ -2150,6 +2097,9 @@ internal object SpatialRenderer {
         gravityListener = null
         sensorManager = null
         wallpaperLayers.detach()
+        dropOutput()
+        releaseSubjectBuffer()
+        directSubject = false
         runCatching { if (textures.any { it != 0 }) GLES20.glDeleteTextures(layerCount, textures, 0) }
         runCatching { if (depthTex != 0) GLES20.glDeleteTextures(1, intArrayOf(depthTex), 0) }
         depthTex = 0
@@ -2328,7 +2278,7 @@ internal object SpatialRenderer {
     // ── 问题一探针（2026-10-30，v1.5.73，**只观测、不修复**）──────────────────────
     //
     // 要证明的事：**直接解锁**（不经 bouncer）时，系统对 `keyguardForegroundLayer`
-    // 施加了一段 self blur ramp，而我们插在这层里的 AGSL 主体被动跟着糊。
+    // 施加了一段 self blur ramp，而我们插在这层里的 前景主体被动跟着糊。
     //
     // 系统侧依据（反编译 `KeyguardPanelViewController`）：
     //   startUnlockKeyguardDismissAnim() L7634-7653
@@ -2337,7 +2287,7 @@ internal object SpatialRenderer {
     //        → doBlurAndDim(value, false, 14)   // z3=true ⇒ applyDepthMiBlurEffect(ratio, 前景层)
     //
     // 判读方法：解锁瞬间应看到 ratio 从 0 爬向 1（约 200ms）、fading=1、overlay 仍 att/vis=0；
-    // 同时 lockAlpha（GL 锁屏份）在往 0 走 —— 那就是「GL 已淡走、AGSL 主体还在被糊」的窗口。
+    // 同时 lockAlpha（GL 锁屏份）在往 0 走 —— 那就是「GL 已淡走、前景主体还在被糊」的窗口。
     // 若 ratio 全程 0 却仍看到模糊，则本假设不成立，要另找来源。
     private var probeAt = 0L
     private var probeRatio = -1f
@@ -2431,7 +2381,7 @@ internal object SpatialRenderer {
      * * **景深开** ⇒ `setWallpaperSyncBlur(ratio)`（`ViewRootImpl#setWallpaperBlur`，
      *   **窗口级** ⇒ 糊"窗口背后"的全部内容，含我们挂在壁纸 leash 上的背景份与主体份）
      *   ＋ `applyDepthMiBlurEffect(ratio, foregroundLayer)`（这一层的 self blur，
-     *   含我们插进去的 AGSL 主体 —— 它是子 View，跟着一起糊）；
+     *   含我们插进去的 前景主体 —— 它是子 View，跟着一起糊）；
      * * **景深关** ⇒ 改走 `updateKeyguardWallpaperRatio(ratio)` —— miwallpaper 只糊
      *   **它自己那个 BBQ 子层**，我们是兄弟层 ⇒ 完全没被糊。
      *
@@ -2533,7 +2483,9 @@ internal object SpatialRenderer {
             mounts.none { it.locked == m.locked && it.kind == KIND_SUBJECT } -> SCENE_ALL
             else -> KIND_BG
         }
-        drawScene(only)
+        if (only == KIND_SUBJECT) {
+            if (!drawLockSubject(es)) return -1L
+        } else drawScene(only)
         if (EGL14.eglSwapBuffers(d, es)) {
             // 主体份单独计，不并进锁屏帧 —— 否则拆分后"锁屏帧"直接翻倍，日志看不出异常。
             if (m.kind == KIND_SUBJECT) swapSubjectFrames++
@@ -2592,9 +2544,6 @@ internal object SpatialRenderer {
         val t0 = SystemClock.elapsedRealtime()
         // **同步**执行：调用方（淡出 runnable / 复位）本来就在 handler 线程，
         // 再 post 一次只会多一帧延迟 —— 而这一帧正好是"闪"的窗口。
-        // 同步补一帧给前景主体：切换 / 复位后两边的姿态必须一致，否则会出现
-        // "背景已经是新姿态、主体还停在旧姿态"的一帧错位。
-        runCatching { SpatialOverlay.onAttitudeChanged() }
         runCatching { drawAllFrames() }
         val cost = SystemClock.elapsedRealtime() - t0
         // 诊断：这一次补帧**是不是被 swap 阻塞了**。
@@ -2622,8 +2571,8 @@ internal object SpatialRenderer {
      *   `KIND_BG` = 只画 layer0（不透明底）；`KIND_SUBJECT` = 只画 layer1（透明底）。
      *   参数取值恰好等于层索引，所以循环里直接 `i != only` 过滤。
      */
-    private fun drawScene(only: Int = SCENE_ALL) {
-        GLES20.glViewport(0, 0, screenW, screenH)
+    private fun drawScene(only: Int = SCENE_ALL, width: Int = screenW, height: Int = screenH) {
+        GLES20.glViewport(0, 0, width, height)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -2651,7 +2600,7 @@ internal object SpatialRenderer {
 
         // 球面参数：屏幕垂直半角 = SPHERE_HALF_V_DEG（30° ⇒ 边缘/中心位移比 ≈ 1.10，
         // 轻微的球面感，但不至于鱼眼）。图像水平半角 = 垂直半角 × 图像宽高比。
-        // 球面参数：屏幕 + 层图尺寸 → uK / uSpan。算法与 AGSL 主体、系统壁纸服务链
+        // 球面参数：屏幕 + 层图尺寸 → uK / uSpan。算法与系统壁纸服务链
         // **同一份**（[SpatialGlCore.geometry]）：cover + 安全区，两向同乘一个倍数
         // ⇒ spanX/spanY 恒等于 imgAspect，不会把图拉长（2026-10-24 修）。
         val g = SpatialGlCore.geometry(screenW, screenH, layerW, layerH)
@@ -2704,6 +2653,173 @@ internal object SpatialRenderer {
         }
         GLES20.glDisableVertexAttribArray(aPos)
     }
+    // 所有 EGL 和共享纹理操作都在壁纸 GL 线程执行。TextureView 重建只重发缓存帧。
+    private class SubjectOutput(val token: SurfaceTexture, val window: EGLSurface, val submitted: AtomicLong) {
+        var width = 0
+        var height = 0
+        var visible = false
+        var first = true
+    }
+
+    private var output: SubjectOutput? = null
+    private var subjectFbo = 0
+    private var subjectColor = 0
+    private var copyProgram = 0
+    private var copyPos = -1
+    private var directSubject = false
+
+    fun updateSubjectOutput(
+        key: String, token: SurfaceTexture, submitted: AtomicLong, width: Int, height: Int, visible: Boolean,
+    ) {
+        handler?.post {
+            if (key != runningKey || !runningLockDepth || token.isReleased || width <= 0 || height <= 0) return@post
+            val d = display ?: return@post
+            val config = eglConfig ?: return@post
+            val target = mounts.firstOrNull { it.kind == KIND_SUBJECT }?.eglSurface ?: return@post
+            runCatching {
+                val out = output?.takeIf { it.token === token } ?: run {
+                    dropOutput()
+                    val native = Surface(token)
+                    val window = try {
+                        EGL14.eglCreateWindowSurface(d, config, native, intArrayOf(EGL14.EGL_NONE), 0)
+                    } finally {
+                        native.release()
+                    }
+                    check(window != null && window != EGL14.EGL_NO_SURFACE)
+                    SubjectOutput(token, window, submitted).also { output = it }
+                }
+                out.width = width
+                out.height = height
+                out.visible = visible
+                presentOverlay(out, target)
+            }.onFailure { HookRuntime.log("SPATIAL 前景窗口初始化失败：$it") }
+        }
+    }
+
+    fun releaseSubjectOutput(token: SurfaceTexture) {
+        if (handler?.post {
+                if (output?.token === token) dropOutput()
+                token.release()
+            } != true) token.release()
+    }
+
+    private fun dropOutput() {
+        val out = output ?: return
+        output = null
+        display?.let { EGL14.eglDestroySurface(it, out.window) }
+    }
+
+    private fun presentOverlay(out: SubjectOutput, restore: EGLSurface): Boolean {
+        val d = display ?: return false
+        val c = context ?: return false
+        if (!EGL14.eglMakeCurrent(d, out.window, out.window, c)) {
+            HookRuntime.log("SPATIAL 前景绑定失败：${EGL14.eglGetError()}")
+            dropOutput()
+            return true
+        }
+        try {
+            when {
+                !out.visible -> {
+                    GLES20.glClearColor(0f, 0f, 0f, 0f)
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                }
+                subjectFbo != 0 -> copySubject(out.width, out.height)
+                else -> drawScene(KIND_SUBJECT, out.width, out.height)
+            }
+            if (EGL14.eglSwapBuffers(d, out.window)) {
+                out.submitted.incrementAndGet()
+                if (out.visible && out.first) {
+                    out.first = false
+                    HookRuntime.log("SPATIAL 前景首帧 ${out.width}x${out.height} 共享主体=${subjectFbo != 0}")
+                }
+            } else {
+                HookRuntime.log("SPATIAL 前景提交失败：${EGL14.eglGetError()}")
+                dropOutput()
+            }
+        } finally {
+            if (!EGL14.eglMakeCurrent(d, restore, restore, c)) return false
+        }
+        return true
+    }
+
+    private fun releaseSubjectBuffer() {
+        if (subjectFbo != 0) GLES20.glDeleteFramebuffers(1, intArrayOf(subjectFbo), 0)
+        if (subjectColor != 0) GLES20.glDeleteTextures(1, intArrayOf(subjectColor), 0)
+        if (copyProgram != 0) GLES20.glDeleteProgram(copyProgram)
+        subjectFbo = 0
+        subjectColor = 0
+        copyProgram = 0
+    }
+
+    private fun prepareSubjectBuffer() {
+        if (directSubject || subjectFbo != 0) return
+        runCatching {
+            // 两侧都是 GL 渲染目标，直接使用同方向纹理坐标，保留预乘透明度。
+            copyProgram = buildProgram(VERT, """
+                precision highp float;
+                varying vec2 vNdc;
+                uniform sampler2D uColor;
+                void main() { gl_FragColor = texture2D(uColor, vNdc * 0.5 + 0.5); }
+            """)
+            check(copyProgram != 0)
+            copyPos = GLES20.glGetAttribLocation(copyProgram, "aPos")
+            GLES20.glUseProgram(copyProgram)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(copyProgram, "uColor"), 0)
+            val id = IntArray(1)
+            GLES20.glGenTextures(1, id, 0)
+            subjectColor = id[0]
+            check(subjectColor != 0)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            val tex = GLES20.GL_TEXTURE_2D
+            GLES20.glBindTexture(tex, subjectColor)
+            GLES20.glTexParameteri(tex, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(tex, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(tex, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(tex, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexImage2D(tex, 0, GLES20.GL_RGBA, screenW, screenH, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glGenFramebuffers(1, id, 0)
+            subjectFbo = id[0]
+            check(subjectFbo != 0)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, subjectFbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, tex, subjectColor, 0)
+            check(GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) == GLES20.GL_FRAMEBUFFER_COMPLETE)
+        }.onFailure {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            releaseSubjectBuffer()
+            directSubject = true
+            HookRuntime.log("SPATIAL 共享主体不可用，改为分别绘制：$it")
+        }
+    }
+
+    private fun copySubject(w: Int, h: Int) {
+        GLES20.glViewport(0, 0, w, h)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(copyProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, subjectColor)
+        GLES20.glEnableVertexAttribArray(copyPos)
+        quad?.position(0)
+        GLES20.glVertexAttribPointer(copyPos, 2, GLES20.GL_FLOAT, false, 16, quad)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(copyPos)
+    }
+
+    private fun drawLockSubject(target: EGLSurface): Boolean {
+        prepareSubjectBuffer()
+        if (subjectFbo != 0) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, subjectFbo)
+            try {
+                drawScene(KIND_SUBJECT)
+            } finally {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            }
+        }
+        val out = output
+        if (out != null && out.visible && !presentOverlay(out, target)) return false
+        if (subjectFbo != 0) copySubject(screenW, screenH) else drawScene(KIND_SUBJECT)
+        return true
+    }
+
 
     /**
      * 从 `layers/meta.json` 读**层数**与每层质心（归一化）。

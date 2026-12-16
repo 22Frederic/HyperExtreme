@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.R
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,7 +44,7 @@ internal fun RestartDialog(
     onConfirm: (List<String>) -> Unit,
 ) {
     AppGlassDialog(
-        title = "选择要重启的应用",
+        title = stringResource(R.string.restart_select),
         show = show,
         onDismissRequest = onDismissRequest,
     ) {
@@ -75,7 +77,7 @@ internal fun RestartDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = target.label,
+                        text = stringResource(target.labelRes),
                         // 与弹窗标题同号：`WindowDialog` 的标题用的就是 `Text` 的默认样式
                         //（`MiuixTheme.textStyles.main`，见 agent.md §3.9）。
                         style = MiuixTheme.textStyles.main,
@@ -95,7 +97,7 @@ internal fun RestartDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 TextButtonLike(
-                    text = "取消",
+                    text = stringResource(R.string.cancel),
                     onClick = {
                         onDismissRequest()
                         dismissState?.invoke()
@@ -103,7 +105,7 @@ internal fun RestartDialog(
                 )
                 Spacer(Modifier.width(20.dp))
                 TextButtonLike(
-                    text = "重启",
+                    text = stringResource(R.string.restart),
                     primary = true,
                     onClick = {
                         val packages = selected.toList()

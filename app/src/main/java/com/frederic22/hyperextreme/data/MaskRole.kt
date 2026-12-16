@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
+
 /**
  * 三个可替换的模板文件。
  *
@@ -41,3 +43,10 @@ enum class MaskRole(
         val selectable: List<MaskRole> get() = entries.filter { it.userFacing }
     }
 }
+
+internal val MaskRole.titleRes: Int
+    get() = when (this) {
+        MaskRole.SUBJECT -> R.string.subject_name
+        MaskRole.SUBJECT_MASK -> R.string.mask_name
+        MaskRole.CROP_SUBJECT -> R.string.render_layer
+    }

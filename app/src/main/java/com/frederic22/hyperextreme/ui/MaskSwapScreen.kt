@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.R
+import androidx.compose.ui.res.stringResource
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -21,13 +23,17 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -168,13 +174,13 @@ internal enum class DetailPage {
 // （本文件里曾经有两版自绘复刻：先照 HyperChanger、再照 AOSP 的四个 anim，都被否掉，已删干净。）
 
 /** 底部导航的四个页签 —— 以后加功能就往这里加。 */
-private enum class Tab(val label: String, val icon: ImageVector) {
-    Home("主页", HomeIcon),
+private enum class Tab(val labelRes: Int, val icon: ImageVector) {
+    Home(R.string.home, HomeIcon),
     // 下面三个图标已经从 miuix-icons 提取到 `ui/icons/`（原样、Regular 字重），
     // 想改形状（比如换成实心）直接编辑那三个文件里的 pathData 即可，不用动依赖。
-    Function("功能", TuneIcon),
-    Settings("设置", SettingsIcon),
-    About("关于", InfoIcon),
+    Function(R.string.features, TuneIcon),
+    Settings(R.string.settings, SettingsIcon),
+    About(R.string.about, InfoIcon),
 }
 
 @Composable
@@ -303,7 +309,7 @@ private fun MaskSwapShell(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             // 顶栏搬到每一页里面了（见 [TabHost]），所以这里不再消费任何 inset ——
-            // 否则状态栏会被扣两次。顶栏自己按 systemBars.top 留白并把底色铺到状态栏区域。
+            // 顶栏自己预留状态栏高度，Scaffold 不重复留白。
             contentWindowInsets = WindowInsets(0),
         ) { padding ->
             Box(
@@ -346,7 +352,7 @@ private fun MaskSwapShell(
                         val tab = Tab.entries[page]
                         PageTheme(if (tab == Tab.Home) homeTheme else null) {
                             TabHost(
-                                title = tab.label,
+                                title = stringResource(tab.labelRes),
                                 onRestartAod = { askRestartAod = true },
                                 // 关于页照 miuix demo：顶栏不展开大标题（body 用 logo 当大标题），
                                 // 顶栏小标题在 logo 区滚过 35% 之后才浮现。
@@ -460,21 +466,21 @@ private fun MaskSwapShell(
                     onDismissRequest = { state.showReleaseDialog = false },
                     onPick = { url ->
                         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                            .onFailure { AppToast.show(context, "无法打开链接") }
+                            .onFailure { AppToast.show(context, context.getString(R.string.link_failed)) }
                     },
                     entries = ReleaseEntries,
                 )
 
                 AppGlassDialog(
-                    title = "本模块未激活",
-                    summary = (when {
-                        !state.activated && state.rootAvailable == false -> "请检查LSPosed与Root"
-                        !state.activated -> "请检查LSPosed"
-                        else -> "请检查Root"
-                    // 2026-10-31：末尾这句里给档位名加引号 + 补「（免Root）」，与页面下拉里的文案逐字一致。
-                    // 2026-11-05：两处「空间壁纸」补上「与光栅壁纸」—— 光栅壁纸同样有免 Root 的服务模式。
-                    }) + "，如果需要在无Root下使用空间壁纸与光栅壁纸，请点击忽略，并在空间壁纸与光栅壁纸的挂载模式中选择" +
-                        "“系统壁纸服务（免Root）”。",
+                    title = stringResource(R.string.inactive_title),
+                    summary = stringResource(
+                        R.string.activation_help,
+                        when {
+                            !state.activated && state.rootAvailable == false -> stringResource(R.string.check_both)
+                            !state.activated -> stringResource(R.string.check_lsposed)
+                            else -> stringResource(R.string.check_root)
+                        },
+                    ),
                     show = !UpdateRestart.occupied && activationAlert,
                     onDismissRequest = { activationAlert = false },
                 ) {
@@ -488,7 +494,7 @@ private fun MaskSwapShell(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             TextButtonLike(
-                                text = "忽略",
+                                text = stringResource(R.string.ignore),
                                 onClick = {
                                     if (activationNoMore) activationPrefs.setActivationWarnDismissed(true)
                                     activationAlert = false
@@ -497,7 +503,7 @@ private fun MaskSwapShell(
                             )
                             Spacer(Modifier.width(20.dp))
                             TextButtonLike(
-                                text = "退出",
+                                text = stringResource(R.string.exit),
                                 primary = true,
                                 onClick = {
                                     if (activationNoMore) activationPrefs.setActivationWarnDismissed(true)
@@ -575,7 +581,8 @@ private fun AppNavigationBar(
     val usePagerTint = homeTheme != null
     val textStyles = MiuixTheme.textStyles
     // 分页进度已经是动画值。图标使用矢量自身的颜色，避免底栏再给每帧颜色加一次补间。
-    val items = remember(usePagerTint, selectedColor, unselectedColor, pager.selectedPage) {
+    val labels = Tab.entries.map { stringResource(it.labelRes) }
+    val items = remember(labels, usePagerTint, selectedColor, unselectedColor, pager.selectedPage) {
         Tab.entries.map { tab ->
             val icon = if (usePagerTint) {
                 val tint = if (tab.ordinal == pager.selectedPage) selectedColor else unselectedColor
@@ -583,7 +590,7 @@ private fun AppNavigationBar(
             } else {
                 tab.icon
             }
-            GlassNavigationItem(icon = icon, label = tab.label)
+            GlassNavigationItem(icon = icon, label = labels[tab.ordinal])
         }
     }
     MiuixTheme(
@@ -671,6 +678,11 @@ private fun mixGlassLayer(light: GlassColorLayer, dark: GlassColorLayer, fractio
  * 首帧为 0（还没测到）——会有一帧"内容顶到最上"，发生在页面转场期间，肉眼不可见。
  */
 internal val LocalTopBarHeight = compositionLocalOf { 0.dp }
+
+// 在高度测量内侧消费顶部 inset，避免进入多任务时顶栏上移，miuix 内层也不会重复留白。
+@Composable
+private fun Modifier.stableTopBarInsets(): Modifier =
+    windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.only(WindowInsetsSides.Top))
 
 /**
  * 当前页的「玻璃背景录制层」（miuix 0.9.5 的玻璃组件用）。
@@ -892,12 +904,12 @@ private fun TabHost(
             // 测**前景**高度（不含背景带向外延伸的 bandOverhang）；内容头部留白靠它。
             contentModifier = Modifier.onSizeChanged { size ->
                 if (size.height > barHeightPx) barHeightPx = size.height
-            },
+            }.stableTopBarInsets(),
             actions = {
                 GlassIconButtonWithFeedback(onClick = onRestartAod) {
                     Icon(
                         imageVector = RefreshIcon,
-                        contentDescription = "重启锁屏编辑器",
+                        contentDescription = stringResource(R.string.restart_editor),
                     )
                 }
             },
@@ -926,7 +938,7 @@ private fun TabHost(
  * （`LocalPopupStates` 的 static 默认值，`Scaffold` 没 provide 时就是它），
  * 于是二级页里的下拉「点了没反应」。所以二级页在这里**自带一个 Scaffold**。
  *
- * `contentWindowInsets = WindowInsets(0)` 与一级页一致：顶栏自己按 `systemBars.top`
+ * `contentWindowInsets = WindowInsets(0)` 与一级页一致：顶栏自己按状态栏正常高度
  * 留白并把底色铺到状态栏区域，这里若再消费一次 inset 会扣两次。
  */
 @Composable
@@ -1005,12 +1017,12 @@ internal fun DetailTabHost(
                 modifier = Modifier.align(Alignment.TopCenter),
                 contentModifier = Modifier.onSizeChanged { size ->
                     if (size.height > barHeightPx) barHeightPx = size.height
-                },
+                }.stableTopBarInsets(),
                 navigationIcon = {
                     GlassIconButtonWithFeedback(onClick = onBack) {
                         Icon(
                             imageVector = ChevronBackwardIcon,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.back),
                             // **光学居中**（用户 2026-11-29）：箭头是三角形结构，数学居中时
                             // 视觉重心偏右、看着"往右坠"⇒ 往左挪一点才同心。固定 1dp
                             //（按图标宽度的 1/6 会随图标尺寸漂）。
@@ -1024,7 +1036,7 @@ internal fun DetailTabHost(
                     GlassIconButtonWithFeedback(onClick = onRestartAod) {
                         Icon(
                             imageVector = RefreshIcon,
-                            contentDescription = "重启锁屏编辑器",
+                            contentDescription = stringResource(R.string.restart_editor),
                         )
                     }
                 },
@@ -1120,12 +1132,12 @@ internal fun BigStatusCard(
         else -> StatusCardRedGlyph
     }
     val statusText = when {
-        probing -> "正在检测…"
-        !activated -> "模块未激活"
+        probing -> stringResource(R.string.checking)
+        !activated -> stringResource(R.string.inactive)
         // 2026-11-24：原来这里写「模块未激活（无 Root）」，用户要求改成这句 —— 同时它也是
         // 「点击以刷新」的提示语（整卡可点，见 [onNoRootClick]）。
-        noRoot -> "无Root（点击以刷新）"
-        else -> "模块已激活"
+        noRoot -> stringResource(R.string.no_root)
+        else -> stringResource(R.string.active)
     }
     // 只有 `noRoot` 档需要点击（重测 root）；其余档不可点，行为与改造前一致。
     val clickable = noRoot && onNoRootClick != null
@@ -1269,10 +1281,11 @@ internal fun systemProperty(key: String): String? = runCatching {
     clazz.getMethod("get", String::class.java).invoke(null, key) as? String
 }.getOrNull()?.takeIf { it.isNotBlank() }
 
+@Composable
 internal fun osVersionName(): String =
     systemProperty("ro.mi.os.version.name")
         ?: systemProperty("ro.miui.ui.version.name")
-        ?: "未知"
+        ?: stringResource(R.string.unknown)
 
 internal fun androidVersionName(): String =
     "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
@@ -1351,7 +1364,7 @@ private fun NoMoreDialogRow(checked: Boolean, toggle: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "以后不再弹出该弹窗",
+            text = stringResource(R.string.dont_ask),
             style = MiuixTheme.textStyles.main,
             modifier = Modifier.weight(1f),
         )
@@ -1368,8 +1381,8 @@ private fun NoMoreDialogRow(checked: Boolean, toggle: () -> Unit) {
 internal fun UpdateRestartDialog(state: MaskUiState) {
     var noMore by remember { mutableStateOf(false) }
     AppGlassDialog(
-        title = "检测到HyperExtreme更新",
-        summary = "建议重启全部作用域以确保模块的正常运行。即使选择了“以后不再弹出该弹窗”，也可以在模块设置中恢复该弹窗。",
+        title = stringResource(R.string.updated),
+        summary = stringResource(R.string.restart_info),
         show = UpdateRestart.asking,
         onDismissRequest = { UpdateRestart.ignore() },
     ) {
@@ -1378,13 +1391,13 @@ internal fun UpdateRestartDialog(state: MaskUiState) {
             NoMoreDialogRow(noMore) { noMore = !noMore }
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth()) {
-                TextButtonLike(text = "忽略") {
+                TextButtonLike(text = stringResource(R.string.ignore)) {
                     if (noMore) state.applyUpdateRestartMode(1)
                     UpdateRestart.ignore()
                     dismiss?.invoke()
                 }
                 Spacer(Modifier.width(20.dp))
-                TextButtonLike(text = "确认全部重启", danger = !noMore, enabled = !noMore) {
+                TextButtonLike(text = stringResource(R.string.restart_all), danger = !noMore, enabled = !noMore) {
                     if (!noMore) {
                         UpdateRestart.confirm(state.context)
                         dismiss?.invoke()

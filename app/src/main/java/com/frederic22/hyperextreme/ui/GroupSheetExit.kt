@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +41,7 @@ internal fun groupSheetHandleBlocker(): Modifier = Modifier.pointerInput(Unit) {
 @Composable
 internal fun GroupDiscardDialog(show: Boolean, onCancel: () -> Unit, onDiscard: () -> Unit) {
     AppGlassDialog(
-        title = "放弃更改？",
+        title = stringResource(R.string.discard_changes),
         summary = null,
         show = show,
         onDismissRequest = onCancel,
@@ -48,12 +50,12 @@ internal fun GroupDiscardDialog(show: Boolean, onCancel: () -> Unit, onDiscard: 
         Column(Modifier.fillMaxWidth()) {
             Spacer(Modifier.height(16.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButtonLike(text = "取消", onClick = {
+                TextButtonLike(text = stringResource(R.string.cancel), onClick = {
                     onCancel()
                     dismissState?.invoke()
                 })
                 Spacer(Modifier.width(20.dp))
-                TextButtonLike(text = "放弃", danger = true, onClick = onDiscard)
+                TextButtonLike(text = stringResource(R.string.discard), danger = true, onClick = onDiscard)
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.frederic22.hyperextreme.ui
 
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.content.Intent
 import android.graphics.Matrix
@@ -425,7 +427,7 @@ private fun VideoTrimScreen(
     }
 
     PreviewCardScaffold(
-        title = "选择片段",
+        title = stringResource(R.string.trim),
         onBack = { doubleTap.cancel(); onCancel() },
         onConfirm = {
             if (trimOut - trimIn >= MIN_VIDEO_MS) {
@@ -655,7 +657,7 @@ private fun VideoTrimScreen(
                 ) {
                     Icon(
                         imageVector = if (playing) PauseIcon else PlayIcon,
-                        contentDescription = if (playing) "暂停" else "播放",
+                        contentDescription = if (playing) stringResource(R.string.pause) else stringResource(R.string.play),
                         tint = Color.White,
                         // **光学居中 + 缩 10%**（用户 2026-11-29）：
                         // · 播放三角的视觉重心偏左 ⇒ 往右挪一点才像居中；固定 1dp

@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -448,7 +449,7 @@ class MaskProvider : ContentProvider() {
             // 改 prefs（active/key + 清基准）→ 推系统属性 → toast。
             // 区别只有文案。`disable` 内部会兜底切主线程（`call` 跑在 binder 线程）。
             METHOD_SPATIAL_AUTO_OFF -> {
-                SpatialControl.disable(appContext, "检测到壁纸变化，空间壁纸已自动关闭", expectedGeneration = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION))
+                SpatialControl.disable(appContext, appContext.getString(R.string.wallpaper_changed_off, appContext.getString(R.string.spatial)), expectedGeneration = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION))
                 Bundle.EMPTY
             }
 
@@ -458,7 +459,7 @@ class MaskProvider : ContentProvider() {
             // 清 active/key + 清基准 → 推系统属性（SystemUI 轮询到 active=0 自己拆层）。
             // 服务模式不额外 `WallpaperManager.clear()` —— 系统已经把壁纸换掉了。
             METHOD_RASTER_AUTO_OFF -> {
-                RasterControl.disable(appContext, "检测到壁纸变化，光栅壁纸已自动关闭", expectedGeneration = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION))
+                RasterControl.disable(appContext, appContext.getString(R.string.wallpaper_changed_off, appContext.getString(R.string.raster)), expectedGeneration = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION))
                 Bundle.EMPTY
             }
 
@@ -489,7 +490,7 @@ class MaskProvider : ContentProvider() {
 
             // **换壁纸 → 无条件关闭 Alive 壁纸**（与光栅同语义）。
             METHOD_ALIVE_AUTO_OFF -> {
-                AliveControl.disable(appContext, "检测到壁纸变化，Alive壁纸已自动关闭", expectedGeneration = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION))
+                AliveControl.disable(appContext, appContext.getString(R.string.wallpaper_changed_off, appContext.getString(R.string.alive)), expectedGeneration = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION))
                 Bundle.EMPTY
             }
 
@@ -535,11 +536,11 @@ class MaskProvider : ContentProvider() {
                 val expected = extras?.getLongArray(KEY_HOOK_WALLPAPER_GENERATIONS)
                 if (expected != null) {
                     expected.getOrNull(HookWallpaperControl.Chain.SPATIAL.ordinal)
-                        ?.let { SpatialControl.disable(appContext, "因壁纸进程重启，空间壁纸已自动关闭", it) }
+                        ?.let { SpatialControl.disable(appContext, appContext.getString(R.string.wallpaper_restart_off, appContext.getString(R.string.spatial)), it) }
                     expected.getOrNull(HookWallpaperControl.Chain.RASTER.ordinal)
-                        ?.let { RasterControl.disable(appContext, "因壁纸进程重启，光栅壁纸已自动关闭", it) }
+                        ?.let { RasterControl.disable(appContext, appContext.getString(R.string.wallpaper_restart_off, appContext.getString(R.string.raster)), it) }
                     expected.getOrNull(HookWallpaperControl.Chain.ALIVE.ordinal)
-                        ?.let { AliveControl.disable(appContext, "因壁纸进程重启，Alive壁纸已自动关闭", it) }
+                        ?.let { AliveControl.disable(appContext, appContext.getString(R.string.wallpaper_restart_off, appContext.getString(R.string.alive)), it) }
                 }
                 Bundle.EMPTY
             }
@@ -547,7 +548,7 @@ class MaskProvider : ContentProvider() {
             METHOD_ALIVE_AOD_OFF -> {
                 if (!AodState.enabled(appContext)) {
                     AliveControl.disable(
-                        appContext, "息屏显示已关闭，Alive壁纸已自动关闭",
+                        appContext, appContext.getString(R.string.aod_alive_off),
                         extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION),
                     )
                 }

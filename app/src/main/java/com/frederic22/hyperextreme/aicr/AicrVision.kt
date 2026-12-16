@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.aicr
 
+import com.frederic22.hyperextreme.R
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -112,7 +113,7 @@ internal object AicrVision {
         val scaled = downscale(src, 1600)
         runCatching {
             input.outputStream().use { scaled.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }.onFailure { return fail(startAt, "写临时文件失败：$it") }
+        }.onFailure { return fail(startAt, ctx.getString(R.string.ai_file_error, it)) }
         if (scaled !== src) scaled.recycle()
         // 临时文件用完要删；原图不能删。
         return runFd(ctx, input, startAt, deleteAfter = true)
@@ -147,28 +148,28 @@ internal object AicrVision {
         val conn = connect(ctx, 8000)
             ?: return fail(
                 startAt,
-                "广播失败（${bcError ?: "未知"}）；binder 也绑不上 $PKG（服务不存在 / 被系统限制）",
+                ctx.getString(R.string.ai_connect, bcError ?: ctx.getString(R.string.unknown), PKG),
                 0, "binder",
             )
 
         var pfd: ParcelFileDescriptor? = null
         var waited = 0L
         try {
-            val core = conn.binder ?: return fail(startAt, "服务连接为空", 0, "binder")
+            val core = conn.binder ?: return fail(startAt, ctx.getString(R.string.ai_empty), 0, "binder")
             val waitStart = System.currentTimeMillis()
             val (plugin, status) = AicrProtocol.awaitPlugin(core)
             waited = System.currentTimeMillis() - waitStart
             Log.i(TAG, "plugin: status=$status binder=$plugin waited=${waited}ms")
             if (plugin == null) {
-                return fail(startAt, "getPluginBinder 返回空（${AicrProtocol.statusText(status)}）", waited, "binder")
+                return fail(startAt, ctx.getString(R.string.ai_null, statusText(ctx, status)), waited, "binder")
             }
             if (status != AicrProtocol.STATUS_OK) {
                 return fail(
                     startAt,
                     if (status == AicrProtocol.STATUS_DOWNLOADING) {
-                        "AI 模型首次下载超时（等了 ${waited / 1000} 秒仍未就绪）"
+                        ctx.getString(R.string.ai_timeout, waited / 1000)
                     } else {
-                        "插件未就绪（${AicrProtocol.statusText(status)}）"
+                        ctx.getString(R.string.ai_plugin, statusText(ctx, status))
                     },
                     waited, "binder",
                 )
@@ -178,7 +179,7 @@ internal object AicrVision {
             val bitmap = AicrProtocol.segmentByFd(plugin, pfd!!)?.bitmaps?.firstOrNull()
             val cost = System.currentTimeMillis() - startAt
             if (bitmap == null) {
-                return fail(startAt, "服务返回空位图", waited, "binder")
+                return fail(startAt, ctx.getString(R.string.ai_bitmap), waited, "binder")
             }
             val mask = deriveMask(bitmap)
             Log.i(TAG, "ok=${bitmap.width}x${bitmap.height} cost=${cost}ms")
@@ -233,7 +234,7 @@ internal object AicrVision {
         }.isSuccess
         if (!copied) {
             runCatching { inFile.delete() }
-            return null to "复制输入图失败"
+            return null to ctx.getString(R.string.ai_copy)
         }
 
         val latch = CountDownLatch(1)
@@ -241,7 +242,7 @@ internal object AicrVision {
         val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                 if (resultCode == AicrProtocol.RESULT_ERR) {
-                    err = resultData?.getString(AicrProtocol.EXTRA_ERROR) ?: "未说明原因"
+                    err = resultData?.getString(AicrProtocol.EXTRA_ERROR) ?: ctx.getString(R.string.not_specified)
                 }
                 latch.countDown()
             }
@@ -272,7 +273,7 @@ internal object AicrVision {
                 // `abortBroadcast()` 独占，其余不再收到（否则同一个输出文件被写多遍）。
                 ctx.sendOrderedBroadcast(intent, null)
             }.onFailure { t ->
-                val msg = "广播发送失败：${t.javaClass.simpleName}: ${t.message}"
+                val msg = ctx.getString(R.string.ai_broadcast, t.javaClass.simpleName, t.message)
                 report(ctx, msg)
                 return null to msg
             }
@@ -280,13 +281,13 @@ internal object AicrVision {
             val done = runCatching {
                 latch.await(BROADCAST_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             }.getOrDefault(false)
-            if (!done) return null to "广播 ${BROADCAST_TIMEOUT_MS / 1000}s 超时（没有 AICR 进程接）"
-            if (err != null) return null to "广播：$err"
+            if (!done) return null to ctx.getString(R.string.ai_wait, BROADCAST_TIMEOUT_MS / 1000)
+            if (err != null) return null to ctx.getString(R.string.ai_error, err)
 
             val png = runCatching { outFile.readBytes() }.getOrNull()
-            if (png == null || png.isEmpty()) return null to "广播：结果文件为空"
+            if (png == null || png.isEmpty()) return null to ctx.getString(R.string.ai_empty_result)
             val bmp = runCatching { BitmapFactory.decodeByteArray(png, 0, png.size) }.getOrNull()
-                ?: return null to "广播：结果解码失败"
+                ?: return null to ctx.getString(R.string.ai_decode)
             val mask = deriveMask(bmp)
             val cost = System.currentTimeMillis() - startAt
             Log.i(TAG, "ok(broadcast)=${bmp.width}x${bmp.height} cost=${cost}ms")
@@ -381,6 +382,14 @@ internal object AicrVision {
 
     /** @return (插件 binder, Status) */
     // ──────────────────────────────────────────────────────────── 工具
+
+    private fun statusText(ctx: Context, status: Int): String = when (status) {
+        0 -> ctx.getString(R.string.ai_status_ready)
+        1 -> ctx.getString(R.string.ai_status_downloading)
+        2 -> ctx.getString(R.string.ai_status_update)
+        -1 -> ctx.getString(R.string.ai_status_off)
+        else -> AicrProtocol.statusText(status)
+    }
 
     private fun fail(startAt: Long, msg: String, waitedMs: Long = 0, channel: String = ""): Result {
         Log.w(TAG, msg)

@@ -15,16 +15,25 @@ import com.frederic22.hyperextreme.ui.MaskSwapApp
 import com.frederic22.hyperextreme.ui.ThemeMode
 
 class MainActivity : ComponentActivity() {
+    private var navigationDark = false
+    private var statusDark = false
+
+    private fun updateBars(dark: Boolean, darkStatus: Boolean) {
+        navigationDark = dark
+        statusDark = darkStatus
+        // AndroidX 会在配置变化时重放首次注册的回调，始终读取当前页面的值。
+        applyAppSystemBars({ navigationDark }, { statusDark })
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 先按"磁盘里记着的主题"设一次系统栏，再进 Compose —— 避免第一帧图标颜色是错的。
         val prefs = MaskPrefs(this)
         val appDark = resolveAppDark(this, prefs.themeMode)
-        applyAppSystemBars(appDark, statusDark = appDark || prefs.keepHomeDark)
+        updateBars(appDark, appDark || prefs.keepHomeDark)
         super.onCreate(savedInstanceState)
         requestHighRefreshRate()
         setContent {
-            MaskSwapApp(onDarkModeChange = { dark, statusDark -> applyAppSystemBars(dark, statusDark) })
+            MaskSwapApp(onDarkModeChange = ::updateBars)
         }
         holdFirstFrameForLaunchAnimation()
     }
@@ -90,12 +99,15 @@ class MainActivity : ComponentActivity() {
  * 2026-09-29 从 [MainActivity] 的私有方法提成**顶层函数**：二级页现在也是一个真的 Activity
  * （`ui.MaskDetailActivity`，为了拿到系统默认的那条转场），它要设一模一样的一套 —— 两处共用这一份。
  */
-internal fun ComponentActivity.applyAppSystemBars(dark: Boolean, statusDark: Boolean = dark) {
+internal fun ComponentActivity.applyAppSystemBars(dark: Boolean, statusDark: Boolean = dark) =
+    applyAppSystemBars({ dark }, { statusDark })
+
+private fun ComponentActivity.applyAppSystemBars(dark: () -> Boolean, statusDark: () -> Boolean) {
     // 两个 scrim 都用全透明：SystemBarStyle.auto 的默认值是半透明 scrim，
     // 那层会盖在状态栏/导航条后面，看起来就不沉浸。
     enableEdgeToEdge(
-        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { statusDark },
-        navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+        statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { statusDark() },
+        navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark() },
     )
     // 关掉导航条的「对比度强制」：系统默认会在导航条后面再糊一层 scrim 保证图标可见，
     // 即使 bar 本身透明也能看出色差。enableEdgeToEdge 之后必须重新关一次。

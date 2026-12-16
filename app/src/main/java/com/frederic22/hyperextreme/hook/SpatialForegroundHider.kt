@@ -170,6 +170,7 @@ internal object SpatialForegroundHider {
                 KeyguardContentGate.addListener { _, now ->
                     SpatialOverlay.onContentGateChanged()
                     RasterOverlay.onContentGateChanged()
+                    VideoSubjectOverlay.onContentGateChanged()
                     AliveOverlay.onContentGateChanged()
                     // **回锁屏时主动补挂**（2026-11-22 用户报：连续快速「桌面 → 黑屏 → 锁屏」
                     // 后三条链的景深主体层都不显示）。机制：锁屏前景层随锁屏树重建，我们的

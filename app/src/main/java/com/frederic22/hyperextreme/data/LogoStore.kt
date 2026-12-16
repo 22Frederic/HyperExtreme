@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -156,7 +157,7 @@ object LogoStore {
         val w = scaled.width
         val h = scaled.height
         scaled.recycle()
-        if (!ok) return ImportResult.SaveFailed("写入失败")
+        if (!ok) return ImportResult.SaveFailed(ctx.getString(R.string.write_failed))
         Log.i(TAG, "导入成功 which=$which ${w}×$h")
         ImportResult.Ok(w, h)
     }.getOrElse { ImportResult.SaveFailed(it.message) }

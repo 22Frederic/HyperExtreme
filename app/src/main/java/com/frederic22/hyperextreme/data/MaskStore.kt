@@ -1,5 +1,6 @@
 package com.frederic22.hyperextreme.data
 
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -133,22 +134,22 @@ object MaskStore {
 
     /** 把缓存副本导入成该角色的替换图，返回 "宽×高"。 */
     fun importFromFile(context: Context, role: MaskRole, source: File): Result<String> =
-        importTo(file(context, role), source)
+        importTo(context, file(context, role), source)
 
     /** 把缓存副本重编码（PNG、[MAX_EDGE] 上限）写进目标文件，返回 "宽×高"。 */
-    fun importTo(target: File, source: File): Result<String> = runCatching {
+    fun importTo(context: Context, target: File, source: File): Result<String> = runCatching {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(source.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("无法识别图片尺寸")
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error(context.getString(R.string.size_unknown))
 
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_EDGE)
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val bitmap = BitmapFactory.decodeFile(source.absolutePath, options) ?: error("图片解码失败")
+        val bitmap = BitmapFactory.decodeFile(source.absolutePath, options) ?: error(context.getString(R.string.decode_image))
 
         try {
-            write(bitmap, target)
+            write(context, bitmap, target)
             "${bitmap.width}×${bitmap.height}"
         } finally {
             bitmap.recycle()
@@ -173,15 +174,15 @@ object MaskStore {
 
     /** 导入背景图（同一套重编码规则）。 */
     fun importParallax(context: Context, source: File): Result<String> =
-        importTo(parallaxFile(context), source)
+        importTo(context, parallaxFile(context), source)
 
     fun loadParallaxPreview(context: Context, maxEdge: Int): Bitmap? =
         loadPreview(parallaxFile(context), maxEdge)
 
-    fun write(bitmap: Bitmap, target: File) {
+    fun write(context: Context, bitmap: Bitmap, target: File) {
         target.parentFile?.mkdirs()
         FileOutputStream(target).use { out ->
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG 编码失败" }
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { context.getString(R.string.encode_png) }
         }
     }
 

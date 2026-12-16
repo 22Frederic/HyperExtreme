@@ -1,5 +1,8 @@
 package com.frederic22.hyperextreme.ui
 
+import com.frederic22.hyperextreme.data.titleRes
+import androidx.compose.ui.res.stringResource
+import com.frederic22.hyperextreme.R
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -176,13 +179,13 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
             // 相册 URI 的授权随时可能失效，先落缓存再处理。
             val cached = withContext(Dispatchers.IO) { MaskStore.cachePicked(context, uri) }
             if (cached == null) {
-                AppToast.show(context, "无法读取所选图片")
+                AppToast.show(context, context.getString(R.string.read_selected))
                 return@launch
             }
             val imageSize = withContext(Dispatchers.IO) { MaskStore.readSize(cached) }
             if (imageSize == null) {
                 withContext(Dispatchers.IO) { cached.delete() }
-                AppToast.show(context, "无法识别所选图片的尺寸")
+                AppToast.show(context, context.getString(R.string.read_size))
                 return@launch
             }
             // 主体还是遮罩**不再让用户选**（2026-11-07 改版）：复用光栅组合编辑那一套判定
@@ -191,7 +194,7 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
             val kind = withContext(Dispatchers.IO) { RasterStore.probeKind(cached) }
             if (kind == RasterStore.SubjectKind.INVALID) {
                 withContext(Dispatchers.IO) { cached.delete() }
-                AppToast.show(context, "无法检测出该图片为遮罩或主体", long = true)
+                AppToast.show(context, context.getString(R.string.not_mask), long = true)
                 return@launch
             }
             val role = if (kind == RasterStore.SubjectKind.SUBJECT) {
@@ -246,7 +249,7 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
         scope.launch {
             val cached = withContext(Dispatchers.IO) { MaskStore.cachePicked(context, uri) }
             if (cached == null) {
-                AppToast.show(context, "无法读取所选图片")
+                AppToast.show(context, context.getString(R.string.read_selected))
                 return@launch
             }
             state.importParallaxBg(cached)
@@ -287,14 +290,14 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
         ) {
             DetailTabHost(
                 title = when (page) {
-                    DetailPage.MaskReplace -> "锁屏遮罩替换"
-                    DetailPage.ParallaxBg -> "视差壁纸"
-                    DetailPage.SpatialWallpaper -> "空间壁纸"
-                    DetailPage.RasterWallpaper -> "光栅壁纸"
-                    DetailPage.AliveWallpaper -> "Alive壁纸"
-                    DetailPage.SystemUi -> "系统界面"
-                    DetailPage.LogoAdjust -> "设置"
-                    DetailPage.Licenses -> "第三方许可证"
+                    DetailPage.MaskReplace -> stringResource(R.string.mask_replace)
+                    DetailPage.ParallaxBg -> stringResource(R.string.parallax)
+                    DetailPage.SpatialWallpaper -> stringResource(R.string.spatial)
+                    DetailPage.RasterWallpaper -> stringResource(R.string.raster)
+                    DetailPage.AliveWallpaper -> stringResource(R.string.alive)
+                    DetailPage.SystemUi -> stringResource(R.string.system_ui)
+                    DetailPage.LogoAdjust -> stringResource(R.string.settings)
+                    DetailPage.Licenses -> stringResource(R.string.third_party)
                 },
                 onBack = onClose,
                 onRestartAod = { askRestartAod = true },
@@ -302,13 +305,12 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
                 overlay = {
                     lastPendingImport?.let { pending ->
                         AppGlassDialog(
-                            title = "尺寸与壁纸不一致",
+                            title = stringResource(R.string.mismatch),
                             // 与光栅 / Alive 同一口径：名字跟着探测结果走（`MaskRole.SUBJECT.title`
                             // = 主体、`SUBJECT_MASK.title` = 遮罩），不再写死"图片 / 抠像"。
-                            summary = "所选${pending.role.title} " +
-                                "${pending.imageSize.first}×${pending.imageSize.second}，" +
-                                "壁纸 ${pending.wallpaperSize.first}×${pending.wallpaperSize.second}。\n" +
-                                "尺寸不一致时${pending.role.title}可能错位。仍要继续吗？",
+                            summary = stringResource(R.string.wall_size_warning, stringResource(pending.role.titleRes),
+                                pending.imageSize.first, pending.imageSize.second,
+                                pending.wallpaperSize.first, pending.wallpaperSize.second),
                             show = pendingImport != null,
                             onDismissRequest = { pendingImport = null },
                         ) {
@@ -318,7 +320,7 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 TextButtonLike(
-                                    text = "取消",
+                                    text = stringResource(R.string.cancel),
                                     onClick = {
                                         val source = pending.source
                                         pendingImport = null
@@ -328,7 +330,7 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
                                 )
                                 Spacer(Modifier.width(20.dp))
                                 TextButtonLike(
-                                    text = "确定",
+                                    text = stringResource(R.string.okay),
                                     primary = true,
                                     onClick = {
                                         val source = pending.source
@@ -345,8 +347,8 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
                     // ⚠️ 别和系统相册自己那条「正在准备文件…100%」进度条搞混 —— 那条属于 `com.android.photopicker`，
                     // 出现在相册里（准备文件时）；本弹窗是**我们自己的**，出现在从相册回来之后。
                     AppGlassDialog(
-                        title = "正在准备文件",
-                        summary = "正在读取当前壁纸原图的分辨率，请稍候…",
+                        title = stringResource(R.string.preparing),
+                        summary = stringResource(R.string.reading_size),
                         show = state.preparingWallpaper,
                         onDismissRequest = {},
                     ) {}
