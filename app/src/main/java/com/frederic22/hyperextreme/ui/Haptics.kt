@@ -39,3 +39,17 @@ internal fun rememberClickHaptic(): () -> Unit {
         { hapticFeedback.performHapticFeedback(HapticFeedbackType.ContextClick) }
     }
 }
+
+/** 壁纸应用按钮在分支判断前反馈，系统未接受 ContextClick 时尝试虚拟按键反馈。 */
+@Composable
+internal fun rememberWallpaperButtonHaptic(): () -> Unit {
+    val view = androidx.compose.ui.platform.LocalView.current
+    return remember(view) {
+        {
+            if (!view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)) {
+                view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
+            Unit
+        }
+    }
+}

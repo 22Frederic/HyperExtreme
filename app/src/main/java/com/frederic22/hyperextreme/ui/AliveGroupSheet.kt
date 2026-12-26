@@ -967,16 +967,17 @@ internal fun AliveGroupSheet(
                     .fillMaxWidth()
                     .padding(top = 12.dp),
                 enabled = idle && hasLock,
+                colors = top.yukonga.miuix.kmp.glass.GlassDialogButtonDefaults
+                    .buttonColors(GlassDialogButtonRole.Primary).fadeEnabled(idle && hasLock),
                 role = GlassDialogButtonRole.Primary,
             ) {
-                Text(
+                FadingActionText(
                     text = when {
                         maskBusy -> stringResource(R.string.processing)
                         // 导入遮罩后产出锁屏主体，以 lockSubject 判断是否更换。
                         g?.lockSubject != null -> stringResource(R.string.lock_change)
                         else -> stringResource(R.string.lock_import)
                     },
-                    style = MiuixTheme.textStyles.button,
                 )
             }
         }
@@ -1201,7 +1202,7 @@ private fun AliveSlot(
                             onClick = onClick,
                         )
                     } else {
-                        AlivePreviewLayers(bitmap, title, width, height, fadeMs)
+                        OverlayPreviewLayers(bitmap, title, width, height, fadeMs)
                     }
                 }
                 if (busy) {
@@ -1253,7 +1254,7 @@ private class PreviewLayer(val image: android.graphics.Bitmap, initial: Float) {
 }
 
 @Composable
-private fun AlivePreviewLayers(
+internal fun OverlayPreviewLayers(
     bitmap: android.graphics.Bitmap?, title: String, width: Dp, height: Dp, fadeMs: Int,
 ) {
     // 旧图保持原样。快速换图时上一轮停在当前透明度，新一轮从眼前的画面继续覆盖。
@@ -1298,13 +1299,9 @@ private fun AliveDepthButton(
         colors = ButtonDefaults.buttonColors(
             color = rememberGlassCardSurface(),
             contentColor = tint,
-        ),
+        ).fadeEnabled(enabled),
     ) {
-        Text(
-            text = if (running) stringResource(R.string.processing) else text,
-            style = MiuixTheme.textStyles.button,
-            maxLines = 1,
-        )
+        FadingActionText(if (running) stringResource(R.string.processing) else text, maxLines = 1)
     }
 }
 

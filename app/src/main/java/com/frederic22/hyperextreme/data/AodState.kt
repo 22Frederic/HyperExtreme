@@ -45,9 +45,16 @@ object AodState {
     /** 息屏样式：0 自定义 / 1 与锁屏一致。 */
     const val KEY_FULL_SCREEN = "full_screen_aod_on"
 
-    fun enabled(cr: ContentResolver): Boolean = runCatching {
-        Settings.Secure.getInt(cr, KEY_ENABLED, 0) == 1
-    }.getOrDefault(false)
+    /** 缺值、异常和未知取值均不能作为取消已应用壁纸的依据。 */
+    fun readEnabled(cr: ContentResolver): Boolean? = runCatching {
+        when (Settings.Secure.getString(cr, KEY_ENABLED)) {
+            "1" -> true
+            "0" -> false
+            else -> null
+        }
+    }.getOrNull()
+
+    fun enabled(cr: ContentResolver): Boolean = readEnabled(cr) == true
 
     fun enabled(ctx: Context): Boolean = enabled(ctx.contentResolver)
 
@@ -92,11 +99,11 @@ object AodState {
      *
      * 返回值由调用方保活 —— 被 GC 掉 observer 就静默失效了。
      */
-    fun observe(ctx: Context, onChange: (Boolean) -> Unit): ContentObserver? = runCatching {
+    fun observe(ctx: Context, notifyChange: () -> Unit): ContentObserver? = runCatching {
         val cr = ctx.contentResolver
         val obs = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
-                onChange(enabled(cr))
+                notifyChange()
             }
         }
         cr.registerContentObserver(Settings.Secure.getUriFor(KEY_ENABLED), false, obs)

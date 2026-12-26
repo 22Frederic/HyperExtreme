@@ -203,7 +203,15 @@ internal object ForegroundGate {
         mainHandler.postDelayed(r, UNLOCK_SETTLE_MS)
     }
 
-    private fun publish(z: Int, why: String = "") {
+    // 仅供提示线识别独立的 Recents 任务，保持壁纸原有三态判定。
+    var recents = false
+        private set
+
+    private fun publish(z: Int, why: String = "", isRecents: Boolean = false) {
+        if (recents != isRecents) {
+            recents = isRecents
+            if (zone == z) HandleFollow.foreground()
+        }
         if (zone == z) return
         val prev = zone
         zone = z
@@ -245,7 +253,7 @@ internal object ForegroundGate {
         val z = if (type == ACTIVITY_TYPE_HOME) HOME else APP
         // `cancel(false)` 不会中断正在执行的那一拍 ⇒ 回来时再确认一次轮询还在跑，
         // 否则锁屏后还会补发一个迟到的 APP（闸门白抖一次）。
-        mainHandler.post { if (polling) publish(z) }
+        mainHandler.post { if (polling) publish(z, isRecents = type == 3) }
     }
 
     private fun log(msg: String) = HookRuntime.log("FG $msg")

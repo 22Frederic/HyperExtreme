@@ -2,6 +2,7 @@ package com.frederic22.hyperextreme.ui
 
 import androidx.compose.ui.res.stringResource
 import com.frederic22.hyperextreme.R
+import com.frederic22.hyperextreme.data.DynamicLockWallpaper
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Handler
@@ -91,6 +92,7 @@ import top.yukonga.miuix.kmp.basic.Button
 @Composable
 internal fun SpatialWallpaperDetail(state: MaskUiState) {
     val haptic = rememberClickHaptic()
+    val buttonHaptic = rememberWallpaperButtonHaptic()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -99,6 +101,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
     var busy by remember { mutableStateOf(false) }
     // 功能冲突弹窗（2026-11-04 起三侧统一：视差 / 光栅任一在跑都不许应用）
     var showConflict by remember { mutableStateOf(false) }
+    var showDynamicWarn by remember { mutableStateOf(false) }
     var conflictOther by remember { mutableStateOf<RunningWallpaper?>(null) }
 
     // 「缓存推理分辨率」：推理短边档位（768 / 896 / 1024），存在 MaskPrefs 里跨页面保留。
@@ -667,14 +670,9 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                         contentColor = MiuixTheme.colorScheme.onPrimary,
                         disabledColor = MiuixTheme.colorScheme.primary.copy(alpha = 0.3f),
                         disabledContentColor = MiuixTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
-                    ),
+                    ).fadeEnabled(selected != null && !busy && !locked),
                 ) {
-                    Text(
-                        text = if (busy) stringResource(R.string.processing) else stringResource(R.string.compute_cache),
-                        style = MiuixTheme.textStyles.button,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    FadingActionText(if (busy) stringResource(R.string.processing) else stringResource(R.string.compute_cache))
                 }
 
                 // 主按钮四态（2026-11-04，逻辑照光栅页）：
@@ -709,9 +707,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                 )
                 Button(
                     onClick = {
-                        // 振动统一提到最前（2026-11-04 修：原来只有「新图片」分支有 haptic，
-                        // 应用 / 取消应用 / 服务模式那几条点了都没震动）。
-                        haptic()
+                        buttonHaptic()
                         val c = selected
                         when {
                             c == null -> {
@@ -752,9 +748,6 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                                         ).show()
                                         DynamicWallpaperPermission.openSettings(ctx)
                                     }
-                                    !c.hasLayers -> Toast.makeText(
-                                        ctx, ctx.getString(R.string.generate_first), Toast.LENGTH_SHORT,
-                                    ).show()
                                     else -> {
                                         SpatialServiceMode.enable(ctx, c.key)
                                         serviceTargetKey = c.key
@@ -776,6 +769,8 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                                 // `inUseKey` 算，会自动刷新；列表保持原位。
                                 // 「下次进页面置顶」仍由进入时的 `LaunchedEffect(reload)` 完成。
                             }
+                            prefs.spatialScope != MaskPrefs.SPATIAL_SCOPE_DESKTOP &&
+                                DynamicLockWallpaper.detect(ctx) -> showDynamicWarn = true
                             else -> {
                                 // 激活保险：未激活时点「应用」只会静默失败。
                                 if (!state.fullyActivated) {
@@ -784,8 +779,6 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                                         ctx.getString(R.string.activate_lsposed),
                                         Toast.LENGTH_LONG,
                                     ).show()
-                                } else if (!c.hasLayers) {
-                                    Toast.makeText(ctx, ctx.getString(R.string.generate_first), Toast.LENGTH_SHORT).show()
                                 } else {
                                     val other = WallpaperConflict.running(
                                         ctx, state, WallpaperChain.SPATIAL,
@@ -801,12 +794,13 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
                         }
                     },
                     modifier = Modifier.width(buttonWidth),
+                    enabled = !busy && (selected == null || secondary || selected.hasLayers),
                     colors = ButtonDefaults.buttonColorsPrimary(
                         color = bg,
-                        disabledColor = bg,
+                        disabledColor = bg.copy(alpha = 0.3f),
                         contentColor = fg,
-                        disabledContentColor = fg,
-                    ),
+                        disabledContentColor = fg.copy(alpha = 0.7f),
+                    ).fadeEnabled(!busy && (selected == null || secondary || selected.hasLayers)),
                 ) {
                     Crossfade(targetState = label, animationSpec = tween(BUTTON_FADE_MS)) { t ->
                         Text(
@@ -991,6 +985,7 @@ internal fun SpatialWallpaperDetail(state: MaskUiState) {
 
     // 功能冲突弹窗（常驻组合树、用 show 控制 —— 条件包裹会让退出动画播不出来）。
     // 「关闭」只关视差、**不继续**本次替换；要再点一次「立即替换」才生效。
+    DynamicWallpaperDialog(showDynamicWarn, R.string.spatial) { showDynamicWarn = false }
     FeatureConflictDialog(
         show = showConflict,
         summary = conflictOther?.let { WallpaperConflict.summary(it, WallpaperChain.SPATIAL) } ?: "",

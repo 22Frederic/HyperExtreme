@@ -23,7 +23,7 @@ android {
     buildToolsVersion = "37.0.0"
     ndkVersion = "28.2.13676358"
 
-    // native 子工程（仅 arm64-v8a）：现在只剩空间壁纸的 PatchMatch 填充（纯 C）。
+    // native 子工程（仅 arm64-v8a）：空间壁纸 PatchMatch 填充和视频景深 Alpha 编码。
     // 2026-11-15 起「系统桌面桥」（home_bridge）随隐藏状态栏功能一并删除。
     externalNativeBuild {
         cmake {
@@ -36,8 +36,8 @@ android {
         applicationId = "com.frederic22.hyperextreme"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1151000
-        versionName = "1.1.5 Beta1"
+        versionCode = 1200000
+        versionName = "1.2"
 
         ndk {
             abiFilters += "arm64-v8a"

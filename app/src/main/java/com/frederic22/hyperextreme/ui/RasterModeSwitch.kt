@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
@@ -67,11 +66,12 @@ internal fun RasterModeTabRow(
     selected: Int,
     onSelect: (Int) -> Unit,
     backdrop: Backdrop?,
+    labels: List<Int> = MODE_TABS,
     modifier: Modifier = Modifier,
 ) {
     if (backdrop != null) {
         GlassSegmentedTabRow(
-            tabs = MODE_TABS.map { stringResource(it) },
+            tabs = labels.map { stringResource(it) },
             selectedIndex = selected,
             onSelect = onSelect,
             backdrop = backdrop,
@@ -79,6 +79,7 @@ internal fun RasterModeTabRow(
         )
     } else {
         FlatSegmentedTabRow(
+            labels = labels,
             selected = selected,
             onSelect = onSelect,
             modifier = modifier,
@@ -89,6 +90,7 @@ internal fun RasterModeTabRow(
 /** 无模糊时的退化版：同几何的纯色轨道 + 实心指示器（不做滑动动画，只在切换时换位）。 */
 @Composable
 private fun FlatSegmentedTabRow(
+    labels: List<Int>,
     selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -114,7 +116,7 @@ private fun FlatSegmentedTabRow(
                 .padding(pad),
             horizontalArrangement = Arrangement.spacedBy(gap),
         ) {
-            MODE_TABS.forEachIndexed { i, label ->
+            labels.forEachIndexed { i, label ->
                 val on = i == selected
                 Box(
                     modifier = Modifier
@@ -144,7 +146,7 @@ private fun FlatSegmentedTabRow(
  * `HorizontalPager` 的测量是**先量子页、再定自身高度**（取所有页最大值）。
  * 一旦给 pager 一个动态高度，子页就被这个高度约束住 —— 高度一降，图片页会被压扁。
  * 所以这里在 [Modifier.layout] 里**用无界高度测子级**（`maxHeight = Constraints.Infinity`），
- * 再按插值高度报给父级，超出的部分由 [clipToBounds] 裁掉。
+ * 再按插值高度报给父级，允许滑出页按自然高度绘制到外层容器边缘。
  *
  * ## 为什么写在 layout 里而不是组合阶段
  *
@@ -155,11 +157,6 @@ private fun FlatSegmentedTabRow(
  *
  * `currentPageOffsetFraction ∈ [-0.5, 0.5]`，符号随跨越中点翻转
  * ⇒ `currentPage + offsetFraction` 是**单调的 0..1 连续值**，不需要额外校正。
- *
- * ## 已知副作用
- *
- * 高度在降、图片页内容高度不变 ⇒ 图片 → 视频 方向滑到中段时，**正在滑出的图片页底部会被裁**
- * （约 110dp，遮罩按钮那一行）。用户 2026-11-28 已确认接受（"滚动时也没人会点 button"）。
  *
  * @param hImage 图片页的自然高度（px）。0 = 还没测到。
  * @param hVideo 视频页的自然高度（px）。0 = 还没测到。
@@ -178,7 +175,6 @@ internal fun AdaptiveModeHeight(
             .fillMaxWidth()
             // 两页都还没测到时先隐形：浮页本身有滑入动画，这一帧的差异看不见。
             .then(if (ready) Modifier else Modifier.alpha(0f))
-            .clipToBounds()
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(
                     constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),

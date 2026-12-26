@@ -44,6 +44,7 @@
     <string name="gallery">System photo picker</string>
     <string name="files">System file picker</string>
     <string name="mute_preview">Mute video previews</string>
+    <string name="dynamic_video_cards">Play videos in preview cards</string>
     <string name="testing">Testing</string>
     <string name="verbose_logs">Verbose LSPosed logs</string>
     <string name="troubleshoot">Helps diagnose issues</string>
@@ -164,6 +165,9 @@
     <string name="signature">Lock screen signature or magazine text</string>
     <string name="aod_blur">Blur fullscreen AOD wallpaper</string>
     <string name="no_alive">Unavailable while Alive Wallpaper is active</string>
+    <string name="handle_follow">Move gesture bar with apps</string>
+    <string name="handle_hide_home">Hide gesture bar on Home screen and in Recents</string>
+    <string name="handle_hide_home_summary">Long press and double tap still work on the hidden gesture bar.</string>
     <string name="status_follow">Move status bar with apps</string>
     <string name="experimental">Experimental. May be removed in a future release.</string>
     <string name="auto_tone">Automatic</string>
@@ -228,6 +232,9 @@
     <string name="mirror_off">%1$d Images/Mirror off</string>
     <string name="okay">OK</string>
 
+    <string name="dynamic_apply_prompt">Before applying %1$s</string>
+    <string name="dynamic_apply_summary">Switch your lock screen to a still wallpaper before applying %1$s. Tap “Open” to go to wallpaper personalization.</string>
+    <string name="dynamic_apply_open">Open</string>
     <string name="aod_prompt">Before applying Alive Wallpaper</string>
     <string name="enable_aod">Turn on always-on display (AOD) first. Tap Open settings to go to the system AOD settings.</string>
     <string name="open_aod">Open settings</string>
@@ -321,7 +328,6 @@
     <string name="image_busy">Remove the active image before editing it</string>
     <string name="old_cache">This image uses an older cache format. Delete it and import it again.</string>
     <string name="regen_cache">Depth already cached. Tap again within 10 seconds to regenerate and replace it.</string>
-    <string name="generate_first">Generate depth first</string>
     <string name="activate_lsposed">Activate the module before using LSPosed mode</string>
     <string name="delete_image">Delete this image?</string>
     <string name="delete_image_cache">The image and its depth cache will be deleted.</string>
@@ -457,4 +463,29 @@
     <string name="wallpaper_restart_off">Wallpaper process restarted. %1$s turned off automatically.</string>
     <string name="aod_alive_off">AOD is off. Alive Wallpaper turned off automatically.</string>
     <string name="spatial_off">Spatial Wallpaper turned off</string>
+    <string name="video_depth_title">Replace depth video</string>
+    <string name="depth_import_video">Finished video</string>
+    <string name="depth_compose_import">Create and import</string>
+    <string name="depth_compose">Create</string>
+    <string name="depth_composed">Created</string>
+    <string name="depth_progress">Creating %1$d%%</string>
+    <string name="depth_size_mismatch">Video and mask resolutions differ</string>
+    <string name="depth_rotation_mismatch">Video and mask orientations differ</string>
+    <string name="depth_fps_mismatch">Video and mask frame rates differ</string>
+    <string name="depth_time_mismatch">Video and mask durations or frame counts differ</string>
+    <string name="depth_mask_gray">Choose a grayscale video for the mask</string>
+    <string name="depth_source_color">Choose a color video for the original</string>
+    <string name="depth_source_has_mask">This video already has a mask</string>
+    <string name="depth_input_invalid">Choose a constant-frame-rate H.264 or H.265 MP4</string>
+    <string name="depth_compose_failed">Could not create video. Check the files and available storage.</string>
+    <string name="depth_source_video">Source video</string>
+    <string name="video_depth_failed">Could not replace the video depth wallpaper</string>
+    <string name="dynamic_glass_unlock">Allow soft glass clocks on live wallpapers</string>
+    <string name="save_depth_video">Automatically save composed videos to gallery</string>
+    <string name="depth_save_failed">Video created, but could not save it to gallery</string>
+    <string name="video_full_aod">Allow full-screen AOD with depth videos</string>
+    <string name="dynamic_loop_unlock">Allow live wallpapers to loop</string>
+    <string name="image_depth_required">Apply a system depth wallpaper using a still image first</string>
+    <string name="video_depth_required">Apply a system video depth wallpaper first</string>
+    <string name="video_depth_invalid">Choose a video with a depth mask</string>
 </resources>

@@ -18,6 +18,17 @@ class MaskPrefs(context: Context) {
     val revision: Long
         get() = prefs.getLong(KEY_REVISION, 0L)
 
+    var dynamicGlass: Boolean
+        get() = prefs.getBoolean(MaskProvider.KEY_DYNAMIC_GLASS, false)
+        set(value) { prefs.edit().putBoolean(MaskProvider.KEY_DYNAMIC_GLASS, value).apply() }
+
+    var dynamicLoop: Boolean
+        get() = prefs.getBoolean(MaskProvider.KEY_DYNAMIC_LOOP, false)
+        set(value) { prefs.edit().putBoolean(MaskProvider.KEY_DYNAMIC_LOOP, value).apply() }
+    var videoFullAod: Boolean
+        get() = prefs.getBoolean(MaskProvider.KEY_VIDEO_FULL_AOD, false)
+        set(value) { prefs.edit().putBoolean(MaskProvider.KEY_VIDEO_FULL_AOD, value).apply() }
+
     val verboseLog: Boolean
         get() = prefs.getBoolean(KEY_VERBOSE, false)
 
@@ -513,6 +524,13 @@ class MaskPrefs(context: Context) {
 
     // ─────────────────────── 状态栏跟随（测试功能，2026-12-15） ───────────────────────
 
+    var handleFollow: Boolean
+        get() = prefs.getBoolean(MaskProvider.KEY_HANDLE_FOLLOW, false)
+        set(value) { prefs.edit().putBoolean(MaskProvider.KEY_HANDLE_FOLLOW, value).apply() }
+    var handleHideHome: Boolean
+        get() = prefs.getBoolean(MaskProvider.KEY_HANDLE_HIDE_HOME, false)
+        set(value) { prefs.edit().putBoolean(MaskProvider.KEY_HANDLE_HIDE_HOME, value).apply() }
+
     /**
      * 「状态栏跟随」开关，**默认关**（测试功能，后续版本可能会移除）。
      *
@@ -701,6 +719,10 @@ class MaskPrefs(context: Context) {
      */
     val imagePickMode: Int
         get() = prefs.getInt(KEY_IMAGE_PICK_MODE, IMAGE_PICK_PHOTO).coerceIn(0, 1)
+
+    var dynamicVideoCards: Boolean
+        get() = prefs.getBoolean("dynamic_video_cards", false)
+        set(value) { prefs.edit().putBoolean("dynamic_video_cards", value).apply() }
 
     /**
      * 「视频预览时静音」（2026-11-29，**默认开**）。
@@ -1045,6 +1067,10 @@ class MaskPrefs(context: Context) {
     fun setProtecting(value: Boolean) {
         prefs.edit().putBoolean(KEY_PROTECTING, value).commit()
     }
+
+    var saveDepthVideo: Boolean
+        get() = prefs.getBoolean("save_depth_video", false)
+        set(value) { prefs.edit().putBoolean("save_depth_video", value).apply() }
 
     fun setAutoScreenFlash(value: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_SCREEN_FLASH, value).commit()

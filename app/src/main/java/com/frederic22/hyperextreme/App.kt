@@ -3,7 +3,7 @@ package com.frederic22.hyperextreme
 import android.app.Application
 import android.database.ContentObserver
 import android.os.SystemClock
-import com.frederic22.hyperextreme.data.AliveControl
+import com.frederic22.hyperextreme.data.AliveAodCheck
 import com.frederic22.hyperextreme.data.AliveFlag
 import com.frederic22.hyperextreme.data.AodEffectFlag
 import com.frederic22.hyperextreme.data.AodState
@@ -67,6 +67,15 @@ class App : Application() {
         // android:process 时恒为包名），**不反映当前进程**，用它判断会永远放行。
         val procName = Application.getProcessName()
         if (procName != null && procName != packageName) return
+        // 上次进程被强杀时 finally/onDispose 可能没运行。只清理视频景深的临时文件。
+        runCatching {
+            cacheDir.listFiles { _, name ->
+                name == "video-depth-injection.mp4" ||
+                    (name.startsWith("depth-composed-") && name.endsWith(".mp4"))
+            }?.forEach { file ->
+                if (file.isFile && !file.delete()) android.util.Log.w("HyperExtreme", "视频景深缓存清理失败")
+            }
+        }.onFailure { android.util.Log.w("HyperExtreme", "视频景深缓存检查失败", it) }
         runCatching {
             val prefs = MaskPrefs(this)
             // 桌面层级最终状态的系统属性同步（属性用 debug. 前缀、不持久化，重启后靠这里补回）。
@@ -132,13 +141,8 @@ class App : Application() {
             // 所以判据就是 activeId 非空。
             // `depth` 也要一起补 —— SystemUI 靠它决定 `keyguard_foreground_layer`
             // 是「保留并换系统主体」还是「整层压掉」（2026-11-08）。
-            // **AOD 总开关关着 ⇒ Alive 壁纸必须自动关闭**（2026-11-10 用户要求）。
-            // 放在补推之前：先清 prefs，下面 `AliveFlag.push` 拿到的就是关闭态，
-            // SystemUI 那边不会再被拉起来。
-            // 静默（toast = null）：冷启动时不该弹提示，用户点进页面就能看到「未启用」。
-            if (prefs.aliveActiveId.isNotEmpty() && !AodState.enabled(this)) {
-                runCatching { AliveControl.disable(this, null) }
-            }
+            aodObserver = AodState.observe(this) { AliveAodCheck.changed(this) }
+            AliveAodCheck.start(this)
             val aliveId = prefs.aliveActiveId
             val aliveItem = aliveId.takeIf { it.isNotEmpty() }
                 ?.let { com.frederic22.hyperextreme.data.AliveStore.load(this, File(filesDir, "alive/$it")) }
@@ -155,18 +159,6 @@ class App : Application() {
             // 「非全屏 AOD 连续过渡」（2026-12-07）：同样是 debug.* 属性、不持久化，
             // 重启后靠这里补回；SystemUI 侧 AliveDesktopAod 读它决定要不要覆写系统灭屏路径。
             AliveFlag.pushDeskAod(prefs.aliveDeskAodOn)
-            // AOD 在「运行中被关掉」：App 进程活着时这里能立刻响应；
-            // 进程不在时由 SystemUI 侧的 ALIVE 轮询兜底（先停渲染，下次进 App 由上面的自检收敛）。
-            aodObserver = AodState.observe(this) { on ->
-                if (!on) {
-                    runCatching {
-                        if (MaskPrefs(this).aliveActiveId.isNotEmpty()) {
-                            AliveControl.disable(this, getString(R.string.aod_alive_off))
-                        }
-                    }
-                }
-            }
-
             // 「使用自定义背景」（**设置页测试卡**里的旧开关，与 2026-11-25 主页背景无关）
             // 2026-11-07 整链删除 —— 老版本留下的
             // `filesDir/navbg/` 缓存目录顺手清一次（只删这一个固定目录，不做任何递归扫描）。
@@ -181,7 +173,7 @@ class App : Application() {
             // 不再是「一次性的选中状态」。旧逻辑在未生效时会删掉 `spatialSourceKey` 指向的
             // `source` 原图副本 —— 那会把一张正常候选变成"没有原图、不能重算"的残卡。
             // `spatialSourceKey` / `spatialLastKey` 两个键一并退役（字段保留，不再读写）。
-        }
+        }.onFailure { android.util.Log.w("HyperExtreme", "模块启动配置恢复中断", it) }
     }
 
     /**

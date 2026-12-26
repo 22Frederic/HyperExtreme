@@ -90,6 +90,8 @@ internal data class CoverItem(
      */
     val badge: String? = null,
     val aliveCrop: SpatialCrop.Crop? = null,
+    val previewVideo: File? = null,
+    val previewEnabled: Boolean = false,
 )
 
 // ------------------------------------------------------------------ 尺寸 / 节奏
@@ -550,6 +552,11 @@ private fun CoverCard(
         ) {
             // 封面（带 0.15s 渐显）；没加载出来 / 空内容时**只留底色**。
             CardImage(cover, Modifier.fillMaxSize())
+            // clickable 仅在居中吸附完成且补位动画结束后为 true。
+            if (item.previewVideo != null) {
+                val uri = remember(item.previewVideo) { android.net.Uri.fromFile(item.previewVideo) }
+                CarouselVideoLayer(uri, clickable && !removing && item.previewEnabled)
+            }
         }
         item.badge?.let { text ->
             CoverBadge(

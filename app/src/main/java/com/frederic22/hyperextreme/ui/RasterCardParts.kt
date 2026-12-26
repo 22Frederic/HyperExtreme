@@ -405,6 +405,7 @@ internal fun PickCard(
     onPick: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    videoPreview: VideoCardPreview? = null,
 ) {
     // 出现 / 消失动画：缩放 75% → 100%、透明度 0 → 1，0.15s（与卡片流同一档）。
     val deleteAnim by animateFloatAsState(
@@ -431,6 +432,7 @@ internal fun PickCard(
                     .clickable(enabled = enabled, onClick = onPick),
             ) {
                 CardImage(bitmap, Modifier.fillMaxSize())
+                VideoCardLayer(videoPreview)
             }
         }
         // `> 0f` 这一段就是"消失动画还在播"的窗口 —— 图已经没了，钮还要把它播完。

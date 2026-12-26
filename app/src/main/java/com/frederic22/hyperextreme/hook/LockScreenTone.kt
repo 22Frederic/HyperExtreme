@@ -126,6 +126,16 @@ internal object LockScreenTone {
     // 覆盖目标类名 —— 全部在真机 APK（系统界面_17.03.260226.r）的 dex 里核对过。
     private const val CLS_STATUS_BAR = "com.android.systemui.statusbar.phone.MiuiKeyguardStatusBarView"
     private const val CLS_CLOCK = "com.miui.clock.MiuiClockController"
+    private const val CLS_CLOCK_CONTAINER = "com.android.keyguard.clock.KeyguardClockContainer"
+
+    // 调整大小、位置时，视图可能直接重用调色板，绕过控制器的三参入口。
+    private fun hookClockViewPalette(module: XposedModule, loader: ClassLoader) =
+        hookMethod(module, loader, "com.miui.clock.MiuiGalleryBaseClock", "setClockPalette",
+            { it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType,
+                Boolean::class.javaPrimitiveType, Map::class.java, Boolean::class.javaPrimitiveType)) }
+        ) { chain ->
+            booleanArg(chain, { it.clock }, "时间与锁屏内容（视图刷新）", 1) { it == DARK }
+        }
     private const val CLS_SHORTCUT = "com.android.keyguard.shortcut.MiuiShortcutController"
     private const val CLS_WALLPAPER_PROVIDER = "com.android.keyguard.WallpaperProvider"
     private const val CLS_GXZW = "com.miui.keyguard.biometrics.fod.MiuiGxzwAnimView\$MiuiGxzwAnimViewInternal"
@@ -505,6 +515,28 @@ internal object LockScreenTone {
 
         // 2) 时间与锁屏内容 —— 时钟调色板（z = textDark）+ 信息行（= 日期那行字）。
         //    两者在系统里本来就是同一个"时钟级判定"，共用一个档位。
+        results["时钟视图刷新"] = hookClockViewPalette(module, loader)
+        // 布局变化后，SystemUI 按 clock_palette_region 异步取色。主线程动画另外
+        // 持有原始 textDark，所以生成目标色和播放动画时都要覆盖，保留原调色板。
+        results["时钟动态取色"] = hookMethod(module, loader, CLS_CLOCK_CONTAINER, "getColorExtractionTargetInfo",
+            { it.parameterTypes.contentEquals(arrayOf(Boolean::class.javaPrimitiveType, Map::class.java)) }
+        ) { chain ->
+            booleanArg(chain, { it.clock }, "时间与锁屏内容（动态取色）", 0) { it == DARK }
+        }
+        results["时钟取色动画"] = hookMethod(module, loader, CLS_CLOCK_CONTAINER, "setExtractedColors",
+            { it.parameterCount == 2 && it.parameterTypes[0] == Boolean::class.javaPrimitiveType &&
+                it.parameterTypes[1].name == "com.miui.clock.module.ClockStyleInfo" }
+        ) { chain ->
+            booleanArg(chain, { it.clock }, "时间与锁屏内容（取色动画）", 0) { it == DARK }
+        }
+        // 无调色板时，部分模板会从样式重新取色并写回控制器，覆盖入口参数。
+        results["时钟样式深浅"] = hookMethod(module, loader, CLS_CLOCK, "resolveTextDark",
+            { it.returnType == Boolean::class.javaPrimitiveType && it.parameterCount == 3 &&
+                it.parameterTypes[0] == Boolean::class.javaPrimitiveType && it.parameterTypes[1] == Map::class.java }
+        ) { chain ->
+            val mode = effectiveMode(chain.getThisObject()) { it.clock }
+            if (mode == FOLLOW) chain.proceed() else mode == DARK
+        }
         results["时钟调色板"] = hookMethod(module, loader, CLS_CLOCK, "setClockPalette",
             { method -> method.parameterTypes.size == 3 && method.parameterTypes[1] == Boolean::class.javaPrimitiveType }) { chain ->
             booleanArg(chain, { it.clock }, "时间与锁屏内容", 1) { mode -> mode == DARK }
@@ -566,6 +598,7 @@ internal object LockScreenTone {
         }
 
         // 1) 时钟调色板（z = textDark）—— 编辑主界面 / 子页 / 各模板预览的深浅总咽喉。
+        results["编辑器-时钟视图刷新"] = hookClockViewPalette(module, loader)
         results["编辑器-时钟调色板"] = hookMethod(module, loader, CLS_CLOCK, "setClockPalette",
             { method -> method.parameterTypes.size == 3 && method.parameterTypes[1] == Boolean::class.javaPrimitiveType }) { chain ->
             booleanArg(chain, { it.clock }, "时间与锁屏内容（锁屏编辑）", 1) { mode -> mode == DARK }

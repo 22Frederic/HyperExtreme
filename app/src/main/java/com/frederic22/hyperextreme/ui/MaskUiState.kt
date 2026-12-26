@@ -30,6 +30,9 @@ import com.frederic22.hyperextreme.data.RestartTargets
 import com.frederic22.hyperextreme.data.RootReplacer
 import com.frederic22.hyperextreme.data.RootShell
 import com.frederic22.hyperextreme.data.RunLog
+import com.frederic22.hyperextreme.data.EditorWatch
+import com.frederic22.hyperextreme.data.VideoDepthTransfer
+import com.frederic22.hyperextreme.data.VideoDepthTransfer.Result as DepthResult
 import com.frederic22.hyperextreme.data.SystemUiPackageName
 import com.frederic22.hyperextreme.data.UpdateChecker
 import com.frederic22.hyperextreme.data.WallpaperVersion
@@ -71,6 +74,29 @@ class MaskUiState(
 
     /** 解除编辑器的「主体遮挡时间过多」判定（默认关，见 `MaskPrefs.depthOcclusionRemoved`）。 */
     var depthOcclusionRemoved by mutableStateOf(prefs.depthOcclusionRemoved)
+    var dynamicGlass by mutableStateOf(prefs.dynamicGlass)
+        private set
+    var dynamicLoop by mutableStateOf(prefs.dynamicLoop)
+        private set
+    var videoFullAod by mutableStateOf(prefs.videoFullAod)
+        private set
+
+    fun applyDynamicGlass(value: Boolean) {
+        prefs.dynamicGlass = value
+        dynamicGlass = value
+    }
+
+    fun applyDynamicLoop(value: Boolean) {
+        prefs.dynamicLoop = value
+        dynamicLoop = value
+        val uri = com.frederic22.hyperextreme.data.MaskProvider.configUri()
+        context.contentResolver.notifyChange(uri.buildUpon().appendPath(com.frederic22.hyperextreme.data.MaskProvider.KEY_DYNAMIC_LOOP).build(), null)
+    }
+    fun applyVideoFullAod(value: Boolean) {
+        prefs.videoFullAod = value
+        videoFullAod = value
+        context.contentResolver.notifyChange(com.frederic22.hyperextreme.data.MaskProvider.configUri().buildUpon().appendPath("video_full_aod").build(), null)
+    }
 
     /** 「替换后自动灭亮屏一次」（替换行为里的开关，默认关；便于快速查看效果）。 */
     var autoScreenFlash by mutableStateOf(prefs.autoScreenFlash)
@@ -83,6 +109,21 @@ class MaskUiState(
 
     /** 「状态栏跟随」开关（作用到 `com.android.systemui`，默认关，测试功能）。 */
     var statusBarFollowOn by mutableStateOf(prefs.statusBarFollowOn)
+
+    var handleFollow by mutableStateOf(prefs.handleFollow)
+        private set
+    var handleHideHome by mutableStateOf(prefs.handleHideHome)
+        private set
+
+    fun applyHandleOptions(follow: Boolean = handleFollow, hide: Boolean = handleHideHome) {
+        prefs.handleFollow = follow
+        prefs.handleHideHome = hide
+        handleFollow = follow
+        handleHideHome = hide
+        val uri = com.frederic22.hyperextreme.data.MaskProvider.configUri().buildUpon()
+            .appendPath(com.frederic22.hyperextreme.data.MaskProvider.KEY_HANDLE_FOLLOW).build()
+        context.contentResolver.notifyChange(uri, null)
+    }
 
     // ─────────────────────── LOGO 调整（2026-12-02） ───────────────────────
 
@@ -433,6 +474,7 @@ class MaskUiState(
             updateRestartMode = prefs.updateRestartMode
             imagePickMode = prefs.imagePickMode
             videoPreviewMuted = prefs.videoPreviewMuted
+            dynamicVideoCards = prefs.dynamicVideoCards
             autoUpdateCheck = prefs.autoUpdateCheck
             parallaxActive = prefs.parallaxBgActive
             parallaxHasBg = MaskStore.parallaxExists(context)
@@ -632,6 +674,14 @@ class MaskUiState(
         prefs.setImagePickMode(v)
     }
 
+    var dynamicVideoCards by mutableStateOf(prefs.dynamicVideoCards)
+        private set
+
+    fun applyDynamicVideoCards(value: Boolean) {
+        dynamicVideoCards = value
+        prefs.dynamicVideoCards = value
+    }
+
     /** 「视频预览时静音」（2026-11-29）：裁剪页预览播放器是否静音。 */
     fun applyVideoPreviewMuted(value: Boolean) {
         videoPreviewMuted = value
@@ -726,7 +776,75 @@ class MaskUiState(
             toast(context.getString(R.string.no_image))
             return
         }
+        if (com.frederic22.hyperextreme.data.DynamicLockWallpaper.detect(context, preferSystemType = false)) {
+            toast(context.getString(R.string.image_depth_required), long = true)
+            return
+        }
         rootReplace()
+    }
+
+    fun replaceVideoDepth(uri: Uri, onSuccess: () -> Unit) {
+        if (busy || !requireActivated()) return
+        // 预检失败不改变控件状态；传输和提交时仍重新核验壁纸。
+        if (com.frederic22.hyperextreme.data.VideoDepthCheck.current(context) == null) {
+            toast(context.getString(R.string.video_depth_required), long = true)
+            return
+        }
+        busy = true
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val outcome = try {
+                        VideoDepthTransfer.apply(context, uri) { key, seconds, retry ->
+                            if (!retry) {
+                                try {
+                                    context.contentResolver.call(Uri.parse(AOD_PROVIDER_URI), AOD_PROVIDER_METHOD, key, null)
+                                    return@apply true
+                                } catch (_: SecurityException) {
+                                    // 小米内部权限不足，走 root。重试直接唤醒编辑器。
+                                } catch (_: Exception) {
+                                    return@apply false
+                                }
+                            }
+                            // 同步等待编辑器完成。由传输层决定是否换新令牌重试。
+                            RootShell.run(
+                                "timeout ${seconds}s content call --uri $AOD_PROVIDER_URI --method $AOD_PROVIDER_METHOD --arg $key",
+                                timeoutSeconds = seconds + 2,
+                            ).ok
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        android.util.Log.w("HyperExtreme", "视频景深替换失败", e)
+                        DepthResult.FAILED
+                    }
+                    RunLog.append(context, "视频景深替换", listOf("结果=$outcome"), outcome == DepthResult.OK)
+                    outcome
+                }
+                if (result == DepthResult.OK) {
+                    onSuccess()
+                    if (autoScreenFlash) withContext(Dispatchers.IO) { flashScreen() }
+                }
+                val message = when (result) {
+                    DepthResult.OK -> R.string.replaced
+                    DepthResult.INVALID -> R.string.video_depth_invalid
+                    DepthResult.CHANGED -> R.string.video_depth_required
+                    DepthResult.FAILED -> R.string.video_depth_failed
+                    DepthResult.TIMEOUT -> R.string.hook_timeout
+                }
+                toast(context.getString(message), long = true)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    var saveDepthVideo by mutableStateOf(prefs.saveDepthVideo)
+        private set
+
+    fun applySaveDepthVideo(value: Boolean) {
+        saveDepthVideo = value
+        prefs.saveDepthVideo = value
     }
 
     /** 切换「替换后自动灭亮屏一次」。 */
@@ -1301,8 +1419,14 @@ class MaskUiState(
             }
             // ② 叫醒 aod 进程里的 hook 落盘（写 subject / subject_mask / crop_subject + 触发重解码）。
             val token = prefs.requestApply()
-            val wakeError = withContext(Dispatchers.IO) { wakeAod("apply=$token") }
-            val ok = withContext(Dispatchers.IO) { waitApplyAck(token, 8_000L) }
+            val died = java.util.concurrent.atomic.AtomicBoolean()
+            val key = "apply=$token"
+            val (wakeError, ok) = withContext(Dispatchers.IO) {
+                EditorWatch(key) { died.set(true) }.use {
+                    val error = wakeAod(key)
+                    error to waitApplyAck(token, 8_000L, died)
+                }
+            }
             // ③ 收尾：结束保护（原来靠"灭亮屏"当信号；现在 hook 已经写完并触发过重解码，直接收）。
             withContext(Dispatchers.IO) { releaseInjection() }
             // ④ 可选：灭亮屏一次（方案 C = SystemUI hook 优先，1.2s 没回执就退一条 su 命令）。
@@ -1326,7 +1450,7 @@ class MaskUiState(
                         "落盘内容：subject / subject_mask（只给主体时按 alpha 生成白剪影）/ crop_subject",
                         if (wakeError.isEmpty()) "唤醒宿主：直达/兜底至少一条成功" else "唤醒宿主报错：$wakeError",
                         if (flashNote.isEmpty()) "灭亮屏：未开启/未执行" else "灭亮屏：$flashNote",
-                        "结果=${if (ok) "成功" else "超时（8s 没收到 apply_ack）"}",
+                        "结果=${if (ok) "成功" else if (died.get()) "编辑器退出" else "超时（8s 没收到 apply_ack）"}",
                     ),
                     ok,
                 )
@@ -1375,10 +1499,11 @@ class MaskUiState(
     }
 
     /** 等 hook 的注入回执（`apply_ack >= token`）。 */
-    private fun waitApplyAck(token: Long, timeoutMs: Long): Boolean {
+    private fun waitApplyAck(token: Long, timeoutMs: Long, died: java.util.concurrent.atomic.AtomicBoolean): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (prefs.applyAck >= token) return true
+            if (died.get()) return false
             Thread.sleep(100L)
         }
         return false

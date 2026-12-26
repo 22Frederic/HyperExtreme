@@ -2,6 +2,7 @@ package com.frederic22.hyperextreme.ui
 
 import androidx.compose.ui.res.stringResource
 import com.frederic22.hyperextreme.R
+import com.frederic22.hyperextreme.data.DynamicLockWallpaper
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
@@ -88,6 +89,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = rememberClickHaptic()
+    val buttonHaptic = rememberWallpaperButtonHaptic()
 
     fun openAodSettings() {
         if (!AodState.openSettings(ctx)) {
@@ -116,6 +118,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
 
     var showClearAll by remember { mutableStateOf(false) }
     var showConflict by remember { mutableStateOf(false) }
+    var showDynamicWarn by remember { mutableStateOf(false) }
     var conflictOther by remember { mutableStateOf<RunningWallpaper?>(null) }
     // AOD 没开时点「应用」弹的提示（2026-11-16，原来是 toast）
     var showAodWarn by remember { mutableStateOf(false) }
@@ -163,7 +166,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
         // 指向的卡已经不在了（被删 / 目录损坏）⇒ 清指针并关渲染器，不留幽灵状态
         var active = prefs.aliveActiveId
         if (active.isNotEmpty() && list.none { it.id == active }) {
-            AliveControl.disable(ctx, null)
+            AliveControl.disable(ctx, null, reason = "已应用组合不在素材列表")
             active = ""
             activeId = ""
         }
@@ -186,7 +189,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
 
     LaunchedEffect(loaded, items, activeId) {
         if (loaded && activeId.isNotEmpty() && items.none { it.id == activeId }) {
-            AliveControl.disable(ctx, null)
+            AliveControl.disable(ctx, null, reason = "已应用组合不在素材列表")
             activeId = ""
         }
     }
@@ -221,7 +224,6 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
         //   两个 WallpaperWindowToken 是 `Leaf:1:1` 的兄弟，系统自己切可见性），
         // 而 `clear` 只会把用户壁纸换成系统默认。
         // 依据见 `analyse/HyperExtreme-fork-改动分析.md` §7。
-        haptic()
         prefs.setAliveActiveId(item.id)
         activeId = item.id
         // 应用即置顶，但只写顺序、不动当前列表（与光栅一致）
@@ -254,13 +256,16 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
     }
 
     fun apply(item: AliveItem) {
+        if (DynamicLockWallpaper.detect(ctx)) {
+            showDynamicWarn = true
+            return
+        }
         if (!state.requireActivated()) return
         // **AOD 没开就别应用**（2026-11-10 用户要求）：Alive 的六种样式
         // 都是给息屏显示做的，AOD 关着应用上去等于什么都没发生，白让用户以为坏了。
         // 判据 = 系统「息屏显示」总开关（`doze_always_on`，见 [AodState]）。
         // 2026-11-16：从 toast 改成弹窗（带一个「跳转」直达系统「息屏」一级页）。
         if (!AodState.enabled(ctx)) {
-            haptic()
             showAodWarn = true
             return
         }
@@ -278,7 +283,6 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
 
     fun clearActive() {
         if (activeId.isEmpty()) return
-        haptic()
         AliveControl.disable(ctx, ctx.getString(R.string.alive_off))
         activeId = ""
     }
@@ -410,10 +414,10 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
             )
             Button(
                 onClick = {
+                    buttonHaptic()
                     val g = selected
                     when {
                         g == null -> {
-                            haptic()
                             openSheet(null)
                         }
                         g.id == activeId -> clearActive()
@@ -424,10 +428,10 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
                 modifier = Modifier.width(buttonWidth),
                 colors = ButtonDefaults.buttonColorsPrimary(
                     color = bg,
-                    disabledColor = bg,
+                    disabledColor = bg.copy(alpha = 0.3f),
                     contentColor = fg,
-                    disabledContentColor = fg,
-                ),
+                    disabledContentColor = fg.copy(alpha = 0.7f),
+                ).fadeEnabled(!busy),
             ) {
                 Crossfade(targetState = label, animationSpec = tween(BUTTON_FADE_MS)) { text ->
                     Text(
@@ -642,6 +646,7 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
     )
 
     // 功能冲突弹窗（常驻组合树、用 show 控制）。「关闭」只关对方、不继续本次应用。
+    DynamicWallpaperDialog(showDynamicWarn, R.string.alive) { showDynamicWarn = false }
     FeatureConflictDialog(
         show = showConflict,
         summary = conflictOther?.let { WallpaperConflict.summary(it, WallpaperChain.ALIVE) } ?: "",
@@ -659,7 +664,9 @@ internal fun AliveWallpaperDetail(state: MaskUiState) {
 
     // AOD 未开启提示（2026-11-16）：原来是 toast，现在带「跳转」直达系统「息屏」一级页。
     // 跳转后不自动重试应用（用户 2026-11-16 定）—— 回来再点一次即可。
-    AodRequiredDialog(
+    WallpaperSettingsDialog(
+        title = stringResource(R.string.aod_prompt),
+        summary = stringResource(R.string.enable_aod),
         show = showAodWarn,
         onDismissRequest = { showAodWarn = false },
         onJump = {

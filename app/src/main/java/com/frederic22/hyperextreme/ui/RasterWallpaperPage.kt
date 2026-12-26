@@ -2,6 +2,7 @@ package com.frederic22.hyperextreme.ui
 
 import androidx.compose.ui.res.stringResource
 import com.frederic22.hyperextreme.R
+import com.frederic22.hyperextreme.data.DynamicLockWallpaper
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
@@ -152,6 +153,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = rememberClickHaptic()
+    val buttonHaptic = rememberWallpaperButtonHaptic()
 
     // 组列表：磁盘即真相，每次 reload 都重扫（几毫秒）。
     var groups by remember { mutableStateOf<List<RasterGroup>>(emptyList()) }
@@ -303,6 +305,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
     var showClearAll by remember { mutableStateOf(false) }
     // 功能冲突（2026-11-04）：视差 / 空间任一在跑时不许应用。
     var showConflict by remember { mutableStateOf(false) }
+    var showDynamicWarn by remember { mutableStateOf(false) }
     var conflictOther by remember { mutableStateOf<RunningWallpaper?>(null) }
 
     /**
@@ -352,7 +355,6 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
      * 入口请走 [applyGroup]（它先过一道「壁纸进程可注入」的闸门）。
      */
     fun applyGroupNow(g: RasterGroup) {
-        haptic()
         if (mountMode == RASTER_MOUNT_SERVICE) {
             // **服务模式只写 target 文件**（真值在壁纸进程），不落 `prefs.rasterActiveId`。
             // 2026-11-07：以前无条件写 prefs ⇒ 点过「跳转系统页」就算"已启用"，
@@ -423,6 +425,12 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
      */
     fun applyGroup(g: RasterGroup) {
         if (mountMode != RASTER_MOUNT_SERVICE && g.id == activeId) return
+        if (mountMode == RASTER_MOUNT_LSPOSED && prefs.rasterScope != MaskPrefs.SPATIAL_SCOPE_DESKTOP &&
+            DynamicLockWallpaper.detect(ctx)
+        ) {
+            showDynamicWarn = true
+            return
+        }
         val other = WallpaperConflict.running(ctx, state, WallpaperChain.RASTER)
         if (other != null) {
             conflictOther = other
@@ -497,7 +505,6 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
     fun clearActive() {
         // 判据用真实运行态：服务模式 `activeId` 恒空，只看它会误早退。
         if (inUseId.isEmpty() && activeId.isEmpty() && !serviceRunning) return
-        haptic()
         if (mountMode == RASTER_MOUNT_SERVICE) {
             scope.launch {
                 withContext(Dispatchers.IO) {
@@ -632,6 +639,8 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
                     val video = g.video != null
                     CoverItem(
                         id = g.id,
+                        previewVideo = g.video?.let { g.dir.resolve(it) },
+                        previewEnabled = state.dynamicVideoCards && !sheetOpen && pendingDelete == null,
                         cover = if (video) {
                             g.coverFileOf()?.takeIf { it.isFile } ?: g.coverFile
                         } else {
@@ -735,10 +744,10 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
             )
             Button(
                 onClick = {
+                    buttonHaptic()
                     val g = selected
                     when {
                         g == null -> {
-                            haptic()
                             openSheet(null)
                         }
                         // 服务模式：运行中 = 恢复默认；未运行 = 拿当前这组去跳转系统页。
@@ -946,6 +955,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
 
     // 浮页**常驻组合树、用 show 控制**（《03》§3.9.6）：条件包起来 miuix 来不及播退出动画。
     RasterGroupSheet(
+        dynamicCards = state.dynamicVideoCards,
         show = sheetOpen,
         group = editing,
         onDismiss = {
@@ -1023,6 +1033,7 @@ internal fun RasterWallpaperDetail(state: MaskUiState) {
 
     // 功能冲突弹窗（常驻组合树、用 show 控制 —— 条件包裹会让退出动画播不出来）。
     // 「关闭」只关对方、**不继续**本次应用；要再点一次「应用」才生效（与空间 / 视差页同语义）。
+    DynamicWallpaperDialog(showDynamicWarn, R.string.raster) { showDynamicWarn = false }
     FeatureConflictDialog(
         show = showConflict,
         summary = conflictOther?.let { WallpaperConflict.summary(it, WallpaperChain.RASTER) } ?: "",

@@ -43,6 +43,7 @@
     <string name="gallery">系统相册组件</string>
     <string name="files">系统文件管理组件</string>
     <string name="mute_preview">视频预览时静音</string>
+    <string name="dynamic_video_cards">视频预览卡片动态显示</string>
     <string name="testing">测试</string>
     <string name="verbose_logs">详细LSPosed日志</string>
     <string name="troubleshoot">便于排查问题</string>
@@ -162,6 +163,9 @@
     <string name="signature">锁屏签名/杂志文字</string>
     <string name="aod_blur">全屏AOD壁纸模糊</string>
     <string name="no_alive">Alive壁纸应用时不生效</string>
+    <string name="handle_follow">手势提示线跟随</string>
+    <string name="handle_hide_home">桌面与多任务隐藏手势提示线</string>
+    <string name="handle_hide_home_summary">长按与双击手势提示线的行为仍生效</string>
     <string name="status_follow">状态栏跟随</string>
     <string name="experimental">测试功能，后续版本可能会移除</string>
     <string name="auto_tone">保持系统判定</string>
@@ -226,6 +230,9 @@
     <string name="mirror_off">%1$d张 镜像关</string>
     <string name="okay">确定</string>
 
+    <string name="dynamic_apply_prompt">%1$s应用提示</string>
+    <string name="dynamic_apply_summary">系统应用动态壁纸时无法应用%1$s，请先切换回图片壁纸。你可以点击“跳转”快速到达系统壁纸个性化设置页。</string>
+    <string name="dynamic_apply_open">跳转</string>
     <string name="aod_prompt">Alive壁纸应用提示</string>
     <string name="enable_aod">AOD未开启，请先开启AOD再使用。你可以点击“跳转”快速到达系统息屏设置页。</string>
     <string name="open_aod">跳转</string>
@@ -319,7 +326,6 @@
     <string name="image_busy">正在应用的图片无法编辑</string>
     <string name="old_cache">此图片为旧版缓存，请删除后重新导入</string>
     <string name="regen_cache">该图片已有缓存，如需重新生成并替换请在10s内再次点击</string>
-    <string name="generate_first">请先生成深度缓存</string>
     <string name="activate_lsposed">以LSPosed模式运行时需要激活模块，请先激活</string>
     <string name="delete_image">删除此图片？</string>
     <string name="delete_image_cache">图片与深度缓存将被删除</string>
@@ -455,4 +461,29 @@
     <string name="wallpaper_restart_off">因壁纸进程重启，%1$s已自动关闭</string>
     <string name="aod_alive_off">息屏显示已关闭，Alive壁纸已自动关闭</string>
     <string name="spatial_off">空间壁纸已关闭</string>
+    <string name="video_depth_title">视频景深替换</string>
+    <string name="depth_import_video">导入成品视频</string>
+    <string name="depth_compose_import">合成并导入</string>
+    <string name="depth_compose">合成</string>
+    <string name="depth_composed">已合成</string>
+    <string name="depth_progress">合成中 %1$d%%</string>
+    <string name="depth_size_mismatch">原视频与遮罩分辨率不一致</string>
+    <string name="depth_rotation_mismatch">原视频与遮罩方向不一致</string>
+    <string name="depth_fps_mismatch">原视频与遮罩帧率不一致</string>
+    <string name="depth_time_mismatch">原视频与遮罩时长或帧数不一致</string>
+    <string name="depth_mask_gray">请选择灰度视频作为遮罩</string>
+    <string name="depth_source_color">请选择彩色视频作为原视频</string>
+    <string name="depth_source_has_mask">该视频已有遮罩</string>
+    <string name="depth_input_invalid">请选择恒定帧率的 H.264 或 H.265 MP4 视频</string>
+    <string name="depth_compose_failed">合成失败，请检查视频和剩余存储空间</string>
+    <string name="depth_source_video">原视频</string>
+    <string name="video_depth_failed">视频景深替换失败</string>
+    <string name="dynamic_glass_unlock">解除动态壁纸柔光玻璃限制</string>
+    <string name="save_depth_video">合成后视频自动保存到相册</string>
+    <string name="depth_save_failed">视频已合成，但保存到相册失败</string>
+    <string name="video_full_aod">解除视频景深全屏AOD限制</string>
+    <string name="dynamic_loop_unlock">解除动态壁纸循环限制</string>
+    <string name="image_depth_required">请先应用系统图片景深壁纸</string>
+    <string name="video_depth_required">请先应用系统视频景深壁纸</string>
+    <string name="video_depth_invalid">请选择包含景深遮罩的视频</string>
 </resources>

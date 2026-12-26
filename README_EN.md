@@ -36,7 +36,7 @@ HyperExtreme is an LSPosed customization module that supports wallpaper features
 
 **Support the developer via donation: [Afdian](https://afdian.com/a/Frederic22)**
 
-The module has a built-in update check. If you want to receive update notifications, you can enable the "Auto-check for updates" option.
+The module has a built-in update check. If you want to receive update notifications, you can enable the "Check for updates automatically" option.
 
 <p align="center">
   <img
@@ -69,4 +69,4 @@ This module may conflict with other LSPosed modules that modify the same scopes.
 
 ## Open Source License
 
-This project is licensed under the AGPL-3.0 license. For open source license details, please check the module's About > Third-Party Licenses.
+This project is licensed under the AGPL-3.0 license. For open source license details, please check the module's About > Third-Party licenses.

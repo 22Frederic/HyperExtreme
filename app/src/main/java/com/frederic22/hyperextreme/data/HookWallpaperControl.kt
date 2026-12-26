@@ -44,15 +44,17 @@ internal object HookWallpaperControl {
         if (previousId == 0) {
             prefs.setDesktopWallpaperId(chain, currentId)
         } else if (previousId != currentId) {
-            disable(ctx, chain, ctx.getString(R.string.desktop_changed, ctx.getString(chain.labelRes)), generation)
+            disable(ctx, chain, ctx.getString(R.string.desktop_changed, ctx.getString(chain.labelRes)), generation,
+                "桌面壁纸 ID $previousId → $currentId")
         }
     }
 
     @Synchronized
-    fun disable(ctx: Context, chain: Chain, toastText: String?, expectedGeneration: Long? = null): Boolean {
+    fun disable(ctx: Context, chain: Chain, toastText: String?, expectedGeneration: Long? = null, reason: String? = null): Boolean {
         val app = ctx.applicationContext ?: ctx
         val prefs = MaskPrefs(app)
-        if (expectedGeneration != null && expectedGeneration != prefs.hookWallpaperGeneration(chain)) return false
+        val generation = prefs.hookWallpaperGeneration(chain)
+        if (expectedGeneration != null && expectedGeneration != generation) return false
         when (chain) {
             Chain.SPATIAL -> {
                 if (!prefs.spatialActive) return false
@@ -73,6 +75,9 @@ internal object HookWallpaperControl {
                 AliveFlag.push(false, null)
             }
         }
+        RunLog.append(app, "壁纸取消应用", listOf(
+            "壁纸=${chain.label} 代次=$generation 原因=${reason ?: toastText ?: "页面操作"}",
+        ))
         if (toastText != null) {
             Handler(Looper.getMainLooper()).post {
                 Toast.makeText(app, toastText, Toast.LENGTH_LONG).show()

@@ -7,6 +7,7 @@ import android.view.View
 import com.frederic22.hyperextreme.data.MaskPrefs
 import com.frederic22.hyperextreme.data.MaskProvider
 import com.frederic22.hyperextreme.data.MaskRole
+import com.frederic22.hyperextreme.data.VideoDepthTransfer
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
@@ -110,6 +111,8 @@ class HookEntry : XposedModule() {
             // 只有真正的壁纸主进程才有资格改这一代标记；拿不到进程名就**不写**（宁可漏报，不可误关）。
             if (isWallpaperProcess()) {
                 runCatching { markWallpaperProcess() }
+                guard("动态壁纸循环") { DynamicWallpaperHooks.installLoop(this, param.classLoader) }
+                guard("视频景深原生刷新") { VideoDepthRefresh.install(param.classLoader) }
             } else {
                 HookRuntime.log(
                     "WALLPAPER_PROC 跳过写代际标记：本进程=" +
@@ -158,6 +161,24 @@ class HookEntry : XposedModule() {
         guard("BitmapUtil 写") { hookBitmapWriters(loader) }
         guard("模板文件复制") { hookFileCopies(loader) }
         guard("模板配置写入") { hookTemplateInfoWriter(loader) }
+        guard("ProcessKillScheduler") {
+            if (isKeyguardEditorProcess()) {
+                val scheduler = loader.loadClass("com.miui.keyguard.editor.utils.ProcessKillScheduler")
+                val task = loader.loadClass(scheduler.name + "\$killRunnable\$1")
+                val owner = task.declaredFields.single { it.type == scheduler }.apply { isAccessible = true }
+                val schedule = scheduler.getDeclaredMethod("schedule").apply { isAccessible = true }
+                hook(task.getDeclaredMethod("run")).intercept(object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        if (!EditorReplacement.busy) return chain.proceed()
+                        // 沿用原生延时和取消逻辑，不修改备份状态，也不拦截其他退出路径。
+                        schedule.invoke(owner.get(chain.thisObject))
+                        HookRuntime.log("替换进行中，延后锁屏编辑器退出")
+                        return null
+                    }
+                })
+                HookRuntime.log("锁屏编辑器替换保护已注册")
+            }
+        }
         guard("TemplateFileProvider") { hookTemplateProvider(loader) }
         // 编辑器（aod）侧的景深整套 —— **与 HyperChanger 的 AOD 分支一一对应**，
         // 见 [installDepthEffectHook] / [installAodThirdPartyWallpaperDepthHook]。
@@ -181,6 +202,9 @@ class HookEntry : XposedModule() {
         // 只在锁屏编辑进程（:keyguardeditor）装 —— 编辑界面里的时钟预览跟随强制档；
         // 主进程（AOD 息屏）与 :tinykeyguardeditor（轻量版）都不装（保住"息屏不受影响"既定边界）。
         val isEditorProcess = isKeyguardEditorProcess()
+        if (isEditorProcess) guard("动态壁纸柔光玻璃") {
+            DynamicWallpaperHooks.installGlass(this, loader)
+        }
         HookRuntime.log(
             "锁屏编辑扩展：本进程=${runCatching { android.app.Application.getProcessName() }.getOrNull()}，" +
                 (if (isEditorProcess) "安装「时间与锁屏内容」时钟深浅 hook" else "跳过（非锁屏编辑进程）"),
@@ -275,6 +299,9 @@ class HookEntry : XposedModule() {
         // 把系统的 `mScreenOffNeedLinkageAnim` 置 true、`dozeAfterScreenOff` 置 false，
         // 跳过 ~720ms 纯黑渐隐直接走 linkage 动画。开关 `debug.hyperextreme.alive_desk_aod`。
         guard("Alive 桌面直进AOD") { AliveDesktopAod.install(this, loader) }
+        guard("动态壁纸柔光玻璃降级保护") { DynamicWallpaperHooks.installGlassFallbackGuard(this, loader) }
+        guard("视频景深全屏 AOD") { VideoFullAod.install(this, loader) }
+        guard("视频景深背景模糊") { VideoFullAod.installBlur(this, loader) }
         // **HyperMusicCover 共存**（2026-11-14，判据重做见 [Coexist]）。
         //
         // MC 的封面**就是锁屏壁纸纹理**（它 hook 壁纸进程的 `ImageEngineImpl` 换掉要上传的
@@ -631,6 +658,8 @@ class HookEntry : XposedModule() {
             // 跨进程读 Settings 有成本 ⇒ 2s 一次（tick 250ms ⇒ 每 8 个 tick）。
             var aodOn = true
             var aodOff = false
+            var lastAodRead = ""
+            var reportedKey: String? = null
             var tick = 0
             // 诊断（v1.22.97）：「拿不到 Application」只打前 3 次
             var ctxWarn = 0
@@ -665,13 +694,14 @@ class HookEntry : XposedModule() {
                             )
                         }
                         if (c != null) {
-                            aodOn = runCatching {
-                                android.provider.Settings.Secure.getInt(
-                                    c.contentResolver,
-                                    com.frederic22.hyperextreme.data.AodState.KEY_ENABLED,
-                                    0,
-                                ) == 1
-                            }.getOrDefault(true)
+                            val enabled = com.frederic22.hyperextreme.data.AodState.readEnabled(c.contentResolver)
+                            if (lastAodRead != enabled.toString()) {
+                                lastAodRead = enabled.toString()
+                                HookRuntime.log("ALIVE 息屏自检 doze_always_on=$enabled tick=$tick")
+                            }
+                            // 缺值和异常时维持上次渲染状态，下轮再读。
+                            if (enabled != null) aodOn = enabled
+                            if (enabled != false) reportedKey = null
                         }
                     }
                     val active = HookRuntime.systemProperty(
@@ -699,19 +729,24 @@ class HookEntry : XposedModule() {
                     if (!aodOn) {
                         // 息屏显示被关掉 ⇒ Alive 壁纸没有意义了，直接停渲染（不再占 Surface）。
                         // 模块侧 prefs 由 App 启动自检 / ContentObserver 收敛（跨进程改不了）。
-                        if (!aodOff) {
-                            aodOff = true
-                            if (active) runCatching {
+                        if (active && lastAodRead == "false" && reportedKey != key && tick % 8 == 1) {
+                            runCatching {
                                 val context = HookRuntime.appContext() ?: return@runCatching
                                 val config = HookRuntime.config(context) ?: return@runCatching
                                 val index = com.frederic22.hyperextreme.data.HookWallpaperControl.Chain.ALIVE.ordinal
+                                val generation = config.hookWallpaperGenerations[index]
                                 context.contentResolver.call(
                                     MaskProvider.configUri(), MaskProvider.METHOD_ALIVE_AOD_OFF, null,
                                     android.os.Bundle().apply {
-                                        putLong(MaskProvider.KEY_HOOK_WALLPAPER_GENERATION, config.hookWallpaperGenerations[index])
+                                        putLong(MaskProvider.KEY_HOOK_WALLPAPER_GENERATION, generation)
                                     },
-                                )
-                            }
+                                ) ?: return@runCatching
+                                reportedKey = key
+                                HookRuntime.log("ALIVE 已请求模块复核 AOD 关闭 代次=$generation")
+                            }.onFailure { HookRuntime.log("ALIVE 请求复核失败：$it") }
+                        }
+                        if (!aodOff) {
+                            aodOff = true
                             if (lastKey != null) {
                                 HookRuntime.log("ALIVE 息屏显示已关闭 → 停止渲染器")
                                 AliveRenderer.stop()
@@ -1302,6 +1337,16 @@ class HookEntry : XposedModule() {
             "call",
             object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val request = chain.getArgs().filterIsInstance<String>()
+                        .firstOrNull { it.startsWith(VideoDepthTransfer.ARG) }
+                    if (request != null) {
+                        val id = request.removePrefix(VideoDepthTransfer.ARG)
+                        val provider = chain.thisObject as? android.content.ContentProvider
+                        if (id.length == 36 && isKeyguardEditorProcess()) {
+                            provider?.context?.let { VideoDepthWriter.start(it, id) }
+                        }
+                        return Bundle.EMPTY
+                    }
                     val result = chain.proceed()
                     // 模块 App 可能正点着「选择图片」在等一次探测：借这次 provider 调用顺手做掉
                     // （只读，不受 protecting 闸门限制，也不改任何文件）。
@@ -1337,7 +1382,9 @@ class HookEntry : XposedModule() {
                         when {
                             // 「立即替换」：App 点名让 hook 当场落盘（不再走 root 脚本）。
                             applyToken != null && context != null ->
-                                HookRuntime.applyInjection(context, applyToken)
+                                EditorReplacement.run(context, arg) {
+                                    HookRuntime.applyInjection(context, applyToken)
+                                }
                             // 「点『选择图片』前的景深检查」：读 wallpaper_effect_type_2 回写。
                             depthToken != null -> HookRuntime.probeDepthState(context, depthToken)
                             context != null -> {
@@ -1971,7 +2018,7 @@ class HookEntry : XposedModule() {
          * 起因：排查时连续几轮都只能看到旧的「已挂」日志，无法区分"没装新包"和"新逻辑没跑到"。
          * **每次改动都更新它。**
          */
-const val BUILD_TAG = "2026-12-16 / 1.1.5 Beta1 (1151000)（状态栏跟随：复用最近有效离屏缓冲）上一版 2026-12-16 / 1.1.5 Alpha1 (1150002)（超级岛避让：离屏绘制不再清零状态栏子容器(左右容器/通知区/隐私区)的 translationX，仅清零 status_bar_container 防烧屏位移，镜像跟随 IslandStretchAnimation 的避让位移；避让位移变化时刷新临时提速到 16ms；上一版 2026-12-16 / 1.1.5 Alpha1 (1150001)（电池图标不刷新修复：离屏绘制前对子树里 LAYER_TYPE_HARDWARE 视图调用 destroyDrawingCache 强制重建 drawing cache，使掉电/充电变绿/深浅色等电池图标内容跟随刷新；上一版 2026-12-15 / 1.1.5 Alpha1 (1150000)：状态栏跟随 F3-f：1) onReady 不再抢占正在播放的会话，改为登记过渡语义并排队，等 onMerged 按较新过渡重定向或 onFinished 交接，避免过渡被合并时 startT 延迟 apply 导致镜像空窗/硬消失；2) onMerged 补齐双向：shrink→open（淡入恢复+撤冻结层）、open→shrink（撤冻结层+快照1保持250ms后渐隐），目标应用任务变化时重挂父容器；3) 所有快照/冻结层挂载改独立事务立即 apply；合并/中止的 finish 统一走恢复淡出，不再硬清理。上一版：2026-12-15 / 1.1.3 (1139018)（模块开关、打开淡入、防烧屏位移、合并反转初版）"
+const val BUILD_TAG = "2026-12-25 / 1.2 (1200000) 原视频小米遮罩检测"
         /** 第二个作用域（2026-09-28 起）：只为了锁屏那个「自定义锁屏」按钮的层级。 */
         const val SYSTEM_UI_PACKAGE = "com.android.systemui"
 

@@ -35,6 +35,9 @@ class MaskProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val appContext = requireNotNull(context)
+        if (uri.pathSegments.firstOrNull() == VideoDepthTransfer.SEGMENT) {
+            return VideoDepthTransfer.open(callingPackage.orEmpty(), uri, mode)
+        }
         // 「LOGO 调整」（2026-12-02）：`content://…/logo/settings` 或 `logo/updater`。
         // `com.android.settings` / `com.android.updater` 里的 hook 读不到模块私有目录，
         // 与空间壁纸 / 光栅同一条路 —— 只能走 provider 拿 fd。
@@ -194,9 +197,28 @@ class MaskProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+        if (method == EditorWatch.METHOD) {
+            if (callingPackage == "com.miui.aod" && arg != null) {
+                extras?.getBinder("editor")?.let { EditorWatch.attach(arg, it) }
+            }
+            return Bundle.EMPTY
+        }
+        if (method == VideoDepthTransfer.REFRESH) return VideoDepthTransfer.takeRefresh(callingPackage)
+        if (method == VideoDepthTransfer.CLAIM || method == VideoDepthTransfer.COMMIT ||
+            method == VideoDepthTransfer.ACK
+        ) {
+            return VideoDepthTransfer.call(callingPackage.orEmpty(), method, arg, extras)
+        }
         val appContext = requireNotNull(context)
         val prefs = MaskPrefs(appContext)
         return when (method) {
+            METHOD_DYNAMIC -> Bundle().apply {
+                putBoolean(KEY_DYNAMIC_GLASS, prefs.dynamicGlass)
+                putBoolean(KEY_HANDLE_FOLLOW, prefs.handleFollow)
+                putBoolean(KEY_HANDLE_HIDE_HOME, prefs.handleHideHome)
+                putBoolean(KEY_DYNAMIC_LOOP, prefs.dynamicLoop)
+                putBoolean(KEY_VIDEO_FULL_AOD, prefs.videoFullAod)
+            }
             // 只读「解除景深遮挡限制」—— 与 METHOD_CONFIG 的区别是**零副作用**：
             // 不跑 syncFiles、不跑换壁纸检测、不上报。hook 侧拿不到 Context 的场景
             // （比如 DepthAvoidEvaluator$Threshold 的构造函数）也能安全调用。
@@ -546,12 +568,9 @@ class MaskProvider : ContentProvider() {
             }
 
             METHOD_ALIVE_AOD_OFF -> {
-                if (!AodState.enabled(appContext)) {
-                    AliveControl.disable(
-                        appContext, appContext.getString(R.string.aod_alive_off),
-                        extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION),
-                    )
-                }
+                if (android.os.Binder.getCallingUid() != android.os.Process.SYSTEM_UID) return Bundle.EMPTY
+                val generation = extras?.getLong(KEY_HOOK_WALLPAPER_GENERATION) ?: return Bundle.EMPTY
+                AliveAodCheck.fromSystemUi(appContext, generation)
                 Bundle.EMPTY
             }
 
@@ -584,7 +603,8 @@ class MaskProvider : ContentProvider() {
         }
     }
 
-    override fun getType(uri: Uri): String = "image/png"
+    override fun getType(uri: Uri): String =
+        if (uri.pathSegments.firstOrNull() == VideoDepthTransfer.SEGMENT) "video/mp4" else "image/png"
 
     override fun query(
         uri: Uri,
@@ -619,6 +639,12 @@ class MaskProvider : ContentProvider() {
         const val METHOD_CONFIG = "config"
         /** 只读「解除景深遮挡限制」开关（零副作用，见 [call]）。 */
         const val METHOD_DEPTH = "depth"
+        const val KEY_HANDLE_FOLLOW = "handle_follow"
+        const val KEY_HANDLE_HIDE_HOME = "handle_hide_home"
+        const val METHOD_DYNAMIC = "dynamic_wallpaper_flags"
+        const val KEY_DYNAMIC_GLASS = "dynamic_glass"
+        const val KEY_DYNAMIC_LOOP = "dynamic_loop"
+        const val KEY_VIDEO_FULL_AOD = "video_full_aod"
 
         /** 「视差效果覆盖桌面」的只读查询（2026-10-21，miwallpaper 侧专用）。 */
         const val METHOD_PARALLAX_COVER = "parallax_cover"

@@ -17,8 +17,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -423,6 +421,11 @@ internal fun FunctionHome(onOpen: (DetailPage) -> Unit) {
             title = stringResource(R.string.mask_replace),
             onClick = { onOpen(DetailPage.MaskReplace) },
         )
+        AppEntryCard(
+            packageName = AodPackageName,
+            title = stringResource(R.string.video_depth_title),
+            onClick = { onOpen(DetailPage.VideoDepth) },
+        )
         // 「视差壁纸」（2026-10-31 由「视差壁纸效果」改名）：与「锁屏遮罩替换」同构 ——
         // 同一套系统转场 / 二级页模板。二级页顶栏标题见 `MaskDetailActivity` 的 when。
         AppEntryCard(
@@ -720,7 +723,7 @@ private const val FallbackIconSize = 144
  *
  * 卡下**单个**「立即替换」按钮（主题色；宽 = 卡片流的 0.45 × 5/6 = 0.375 屏宽，与光栅页逐像素同宽；
  * 整行居中）。原「清空选择」已删 —— 清空改由右卡右上角的删除钮负责（有图才出现，带 0.15s
- * 缩放 + 淡入淡出）。左卡换图时走 0.15s 交叉过渡。
+ * 缩放 + 淡入淡出）。左卡换图时走 0.15s 叠加过渡。
  *
  * ⚠️ **删除钮不参与排版**：它挂在尺寸写死的卡片 Box 里、用 `offset` 探出卡角，
  * `offset` 只改绘制位置、不改测量尺寸 ⇒ 两张卡 + 间距算居中时**天然不含**那半颗钮，
@@ -797,23 +800,10 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
                             .background(surface)
                             .cardStroke(radius),
                     ) {
-                        // 换壁纸时**交叉过渡** 0.15s（用户 2026-11-07）：旧图保持不动、新图淡入盖上去。
-                        // ⚠️ 这里用裸 `Image` 而不是 [CardImage]：后者自带一次 0.15s 渐显，
-                        //    套在 Crossfade 里会变成"先淡出到白底再淡入"，看着像闪一下。
-                        Crossfade(
-                            targetState = thumb,
-                            animationSpec = tween(durationMillis = LOCK_THUMB_CROSSFADE_MS),
-                            modifier = Modifier.fillMaxSize(),
-                        ) { frame ->
-                            if (frame != null) {
-                                Image(
-                                    bitmap = frame.asImageBitmap(),
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                )
-                            }
-                        }
+                        OverlayPreviewLayers(
+                            thumb, stringResource(R.string.current_wallpaper),
+                            cardW, cardH, LOCK_THUMB_CROSSFADE_MS,
+                        )
                     }
                     LockCardTitle(text = stringResource(R.string.current_wallpaper), width = cardW)
                 }
@@ -862,14 +852,9 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
                 },
                 modifier = Modifier.width(buttonW),
                 enabled = role != null && !busy,
-                colors = ButtonDefaults.buttonColorsPrimary(),
+                colors = ButtonDefaults.buttonColorsPrimary().fadeEnabled(role != null && !busy),
             ) {
-                Text(
-                    text = if (busy) stringResource(R.string.processing) else stringResource(R.string.replace_now),
-                    style = MiuixTheme.textStyles.button,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                FadingActionText(if (busy) stringResource(R.string.processing) else stringResource(R.string.replace_now))
             }
         }
 
@@ -898,10 +883,10 @@ internal fun MaskReplaceDetail(state: MaskUiState, onPick: () -> Unit) {
 }
 
 /** 锁屏遮罩页两张卡的卡宽 ÷ 屏宽（2026-11-07 第二轮用户拍板 0.39）。 */
-private const val LOCK_CARD_WIDTH_RATIO = 0.39f
+internal const val LOCK_CARD_WIDTH_RATIO = 0.39f
 
 /** 两张卡的间距（2026-11-07 第二轮用户拍板 16dp）。 */
-private val LOCK_CARD_GAP = 16.dp
+internal val LOCK_CARD_GAP = 16.dp
 
 /** 上一次请 hook 重推缩略图的时刻（节流，见 [requestLockThumb]）。 */
 private var LockThumbRequestAt = 0L
@@ -909,7 +894,7 @@ private var LockThumbRequestAt = 0L
 /** 两次「请 hook 重推缩略图」之间的最小间隔（毫秒）。 */
 private const val LOCK_THUMB_REFRESH_MIN_MS = 2_000L
 
-/** 「当前壁纸」换图时的交叉过渡时长（用户 2026-11-07 定 0.15s）。 */
+/** 「当前壁纸」换图时的叠加过渡时长（用户 2026-11-07 定 0.15s）。 */
 private const val LOCK_THUMB_CROSSFADE_MS = 150
 
 /**
@@ -931,7 +916,7 @@ private fun requestLockThumb(state: MaskUiState, cacheExists: Boolean) {
  * 字号 / 颜色改成与选项 `summary` 一致 = `body2` + `onSurfaceVariantSummary`）。
  */
 @Composable
-private fun LockCardTitle(text: String, width: Dp) {
+internal fun LockCardTitle(text: String, width: Dp) {
     Text(
         text = text,
         style = MiuixTheme.textStyles.body2,
@@ -1519,6 +1504,11 @@ internal fun SettingsTab(
                 checked = state.videoPreviewMuted,
                 onCheckedChange = { state.applyVideoPreviewMuted(it) },
             )
+            SwitchRow(
+                title = stringResource(R.string.dynamic_video_cards),
+                checked = state.dynamicVideoCards,
+                onCheckedChange = state::applyDynamicVideoCards,
+            )
         }
 
         // 「更新」整块 2026-11-25 按用户要求搬到「关于」页（开发者卡与设备信息卡之间），
@@ -1638,6 +1628,18 @@ internal fun SystemUiDetail(state: MaskUiState) {
                 checked = state.depthOcclusionRemoved,
                 onCheckedChange = { state.applyDepthOcclusionRemoved(it) },
             )
+            SwitchRow(
+                title = stringResource(R.string.dynamic_glass_unlock),
+                summary = null,
+                checked = state.dynamicGlass,
+                onCheckedChange = state::applyDynamicGlass,
+            )
+            SwitchRow(
+                title = stringResource(R.string.dynamic_loop_unlock),
+                summary = null,
+                checked = state.dynamicLoop,
+                onCheckedChange = state::applyDynamicLoop,
+            )
             // 「强制锁屏元素深浅模式」（2026-10-11 加）—— 主开关打开后，下面出现 6 个元素的档位下拉。
             // （2026-10-11 撤掉「通知」项：该系统版本玻璃材质下深浅两档渲染代码完全相同，切档无视觉变化。）
         }
@@ -1727,6 +1729,22 @@ internal fun SystemUiDetail(state: MaskUiState) {
                 checked = state.statusBarFollowOn,
                 onCheckedChange = { state.applyStatusBarFollowOn(it) },
             )
+            SwitchRow(
+                title = stringResource(R.string.handle_follow),
+                summary = stringResource(R.string.experimental),
+                checked = state.handleFollow,
+                onCheckedChange = { state.applyHandleOptions(follow = it) },
+            )
+            AnimatedVisibility(visible = state.handleFollow) {
+                Column {
+                    SwitchRow(
+                        title = stringResource(R.string.handle_hide_home),
+                        summary = stringResource(R.string.handle_hide_home_summary),
+                        checked = state.handleHideHome,
+                        onCheckedChange = { state.applyHandleOptions(hide = it) },
+                    )
+                }
+            }
         }
     }
 }

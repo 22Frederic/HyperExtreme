@@ -69,3 +69,5 @@
 # AicrVision 走 binder 直连（`com.xiaomi.aicr`），方法名/接口名都是编译期常量；
 # keep 一份防止 R8 把它整体内联后，某些 classloader 场景下类名解析失败。
 -keep class com.frederic22.hyperextreme.aicr.AicrVision { *; }
+
+-keep class com.frederic22.hyperextreme.data.DepthComposer { native <methods>; }

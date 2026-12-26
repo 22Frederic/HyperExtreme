@@ -291,6 +291,7 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
             DetailTabHost(
                 title = when (page) {
                     DetailPage.MaskReplace -> stringResource(R.string.mask_replace)
+                    DetailPage.VideoDepth -> stringResource(R.string.video_depth_title)
                     DetailPage.ParallaxBg -> stringResource(R.string.parallax)
                     DetailPage.SpatialWallpaper -> stringResource(R.string.spatial)
                     DetailPage.RasterWallpaper -> stringResource(R.string.raster)
@@ -364,6 +365,7 @@ internal fun MaskDetailScreen(page: DetailPage, onClose: () -> Unit) {
             ) {
                 when (page) {
                     DetailPage.MaskReplace -> MaskReplaceDetail(state = state, onPick = pickRole)
+                    DetailPage.VideoDepth -> VideoDepthDetail(state)
                     DetailPage.ParallaxBg -> ParallaxBgDetail(state = state, onPick = pickParallaxBg)
                     // 「空间壁纸」：**独立链**，暂不接收选图回调（深度模型流程还没接）。
                     DetailPage.SpatialWallpaper -> SpatialWallpaperDetail(state)

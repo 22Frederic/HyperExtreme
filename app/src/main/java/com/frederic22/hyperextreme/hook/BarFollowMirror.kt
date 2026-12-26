@@ -51,8 +51,8 @@ internal object BarFollowMirror {
     private const val TRANSIT_START_RECENTS = 1021
     private const val TRANSIT_MIUI_CHANGE = 1022
     private const val WATCHDOG_MS = 8000L
-    private const val START_FADE_MS = 260L
-    private const val OPEN_FINISH_MS = 240L
+    internal const val START_FADE_MS = 260L
+    internal const val OPEN_FINISH_MS = 240L
     private const val SHRINK_HOLD_MS = 250L
     private const val REFRESH_MS = 100L
     private const val PULSE_MS = 16L
@@ -291,9 +291,17 @@ internal object BarFollowMirror {
     private fun newTransaction(): Any = Class.forName("android.view.SurfaceControl\$Transaction")
         .getConstructor().newInstance()
 
+    @Volatile private var statusSession = true
+
     private fun txDo(tx: Any, name: String, vararg args: Any?) {
+        if (!statusSession && name == "setAlpha" && args[0] === statusRoot) return
         val m = tx.javaClass.methods.first { it.name == name && it.parameterCount == args.size }
         m.invoke(tx, *args)
+        if (name == "setAlpha" || name == "reparent") runCatching {
+            val layer = args[0] as SurfaceControl
+            if (name == "setAlpha") HandleFollow.alpha(tx, layer, args[1] as Float)
+            else HandleFollow.reparent(tx, layer, args[1] as? SurfaceControl)
+        }.onFailure(HandleFollow::failure)
     }
 
     private fun txSetBuffer(tx: Any, sc: SurfaceControl, buffer: HardwareBuffer) {
@@ -306,6 +314,7 @@ internal object BarFollowMirror {
 
     private fun release(sc: SurfaceControl?) {
         if (sc == null) return
+        runCatching { HandleFollow.release(sc) }.onFailure(HandleFollow::failure)
         runCatching { SurfaceControl::class.java.getMethod("release").invoke(sc) }
     }
 
@@ -421,6 +430,7 @@ internal object BarFollowMirror {
 
     fun install(module: XposedModule, loader: ClassLoader) {
         if (!installed.compareAndSet(false, true)) return
+        runCatching { HandleFollow.install(module, loader) }.onFailure(HandleFollow::failure)
         fun after(type: String, method: String, action: (Any) -> Unit) {
             runCatching {
                 val m = Class.forName(type, false, loader).getDeclaredMethod(method)
@@ -628,6 +638,7 @@ internal object BarFollowMirror {
     }
 
     private fun watchVisibleMirror() {
+        if (!statusSession) return
         synchronized(lock) {
             if (refreshLayerLocked() == null || currentSnapAlpha <= 0f) return
             val p = pending.lastOrNull()
@@ -878,6 +889,7 @@ internal object BarFollowMirror {
         synchronized(lock) {
             val token = activeToken ?: return
             if (seq != intentSeq || previewSeq != 0L) return
+            HandleFollow.gesture(state)
             val root = statusRoot?.takeIf { it.isValid } ?: return
             if ((state == 1 || state == 0 || state == 15) && (!shrinkMode || returningToApp)) {
                 val layer = snap?.takeIf { it.isValid } ?: return
@@ -934,6 +946,7 @@ internal object BarFollowMirror {
             txDo(tx, "setAlpha", it, 0f)
             currentRootAlpha = 0f
         }
+        HandleFollow.returnToApp(layer)
         txDo(tx, "setAlpha", layer, 1f)
         if (currentSnapAlpha == 0f) {
             handler.post {
@@ -949,7 +962,12 @@ internal object BarFollowMirror {
 
     private fun onReady(args: Array<out Any?>) {
         // 「状态栏跟随」为测试功能，默认关（系统属性由模块 App 推送，每次过渡现读，切换无需重启 SystemUI）
-        if (HookRuntime.systemProperty(StatusBarFollowFlag.PROP).trim() != "1") return
+        val withStatus = HookRuntime.systemProperty(StatusBarFollowFlag.PROP).trim() == "1"
+        if (!withStatus && !HandleFollow.available()) return
+        if (statusSession != withStatus) {
+            resetAll("mode")
+            statusSession = withStatus
+        }
         val readyAt = SystemClock.uptimeMillis()
         val token = args[0] ?: return
         val infoObj = args[1] ?: return
@@ -1007,15 +1025,15 @@ internal object BarFollowMirror {
             synchronized(lock) { tokenInfos.remove(info.tokenId)?.let { releaseInfoLocked(it) } }
             return
         }
-        val reopen = if (immediate) synchronized(lock) { takeReopenBufferLocked(root, w, h) } else null
-        val reused = reopen ?: recentBuffer(view, w, h, verified = false)
-        val cap = if (reused == null) captureOffscreenSync(view, w, h) else null
+        val reopen = if (statusSession && immediate) synchronized(lock) { takeReopenBufferLocked(root, w, h) } else null
+        val reused = if (statusSession) reopen ?: recentBuffer(view, w, h, verified = false) else null
+        val cap = if (statusSession && reused == null) captureOffscreenSync(view, w, h) else null
         var hold: SnapBuf? = null
         if (reused != null) {
             hold = reused
         } else if (cap?.buf != null) {
             hold = cap.buf
-        } else {
+        } else if (statusSession) {
             // 离屏不可用（刚启动尚未绘制或转换缓冲失败）时退回 SF 抓取
             val hb = captureStatusBar(root, w, h)
             if (hb != null) {
@@ -1027,7 +1045,7 @@ internal object BarFollowMirror {
                 log("离屏不可用，已回退到系统抓取 tok=${id(token)}")
             }
         }
-        if (hold == null) {
+        if (statusSession && hold == null) {
             synchronized(lock) { tokenInfos.remove(info.tokenId)?.let { releaseInfoLocked(it) } }
             log("snapshot 捕获失败 tok=${id(token)} size=${w}x$h")
             return
@@ -1043,7 +1061,7 @@ internal object BarFollowMirror {
                 .build()
         }.onFailure { log("snapshot 建层失败 $it") }.getOrNull()
         if (sc == null || !sc.isValid) {
-            hold.close()
+            hold?.close()
             synchronized(lock) { tokenInfos.remove(info.tokenId)?.let { releaseInfoLocked(it) } }
             log("snapshot 建层无效 tok=${id(token)}")
             return
@@ -1069,7 +1087,7 @@ internal object BarFollowMirror {
             if (activeToken != null || statusRoot !== root || tokenInfos[info.tokenId] !== info) {
                 release(sc)
                 release(frozen)
-                hold.close()
+                hold?.close()
                 if (tokenInfos[info.tokenId] === info) tokenInfos.remove(info.tokenId)?.let { releaseInfoLocked(it) }
                 return
             }
@@ -1077,15 +1095,17 @@ internal object BarFollowMirror {
             val ok = runCatching {
                 val tx = newTransaction()
                 for (p in pending) detachPending(tx, p)
+                runCatching { HandleFollow.attach(tx, sc, parent, false) }.onFailure(HandleFollow::failure)
                 txDo(tx, "reparent", sc, parent)
-                txSetBuffer(tx, sc, hold.buffer)
+                if (hold != null) txSetBuffer(tx, sc, hold.buffer)
                 txDo(tx, "setPosition", sc, offX, offY)
                 txDo(tx, "setLayer", sc, 0x7fffffff)
                 txDo(tx, "setAlpha", sc, snapStartAlpha)
                 txDo(tx, "show", sc)
                 if (frozen != null && frozenParent != null) {
+                    runCatching { HandleFollow.attach(tx, frozen, frozenParent, true) }.onFailure(HandleFollow::failure)
                     txDo(tx, "reparent", frozen, frozenParent)
-                    txSetBuffer(tx, frozen, hold.buffer)
+                    if (hold != null) txSetBuffer(tx, frozen, hold.buffer)
                     txDo(tx, "setPosition", frozen, offX, offY)
                     txDo(tx, "setLayer", frozen, 0x7fffffff)
                     txDo(tx, "setAlpha", frozen, 1f)
@@ -1097,7 +1117,7 @@ internal object BarFollowMirror {
             if (!ok) {
                 release(sc)
                 release(frozen)
-                hold.close()
+                hold?.close()
                 tokenInfos.remove(info.tokenId)?.let { releaseInfoLocked(it) }
                 return
             }
@@ -1106,6 +1126,7 @@ internal object BarFollowMirror {
                 releasePending(p)
             }
             pending.clear()
+            HandleFollow.mounted(sc, shrinking, opening && frozen == null, immediate)
             currentRootAlpha = 0f
             activeToken = token
             intentSeq = info.seq
@@ -1312,6 +1333,7 @@ internal object BarFollowMirror {
             homeIntent = false
             tokenInfos.remove(tokenKey)?.let { releaseInfoLocked(it) }
         }
+        HandleFollow.finishing(localSnap, if (aborted) !wasShrinking else wasShrinking)
         val handoff = next
         if (handoff != null) {
             val old = PendingLayer(localSnap, localBuf, localRoot, localFrozen, tokStr, wasShrinking)
@@ -1690,6 +1712,7 @@ internal object BarFollowMirror {
     }
 
     private fun onRefreshTick() {
+        if (!statusSession) return
         val tickAt = SystemClock.uptimeMillis()
         nextRefreshAt = 0L
         val view: View?

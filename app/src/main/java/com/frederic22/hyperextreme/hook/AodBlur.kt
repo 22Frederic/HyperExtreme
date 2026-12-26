@@ -228,6 +228,7 @@ internal object AodBlur {
                     val applyBlur = bu.javaClass.getMethod("applyBlur", rootCls, Int::class.javaPrimitiveType)
                     applyBlur.invoke(bu, root, radius)
                     lastRadius = radius
+                    VideoFullAod.blur(radius)
                     HookRuntime.log("AOD_BLUR $where：applyBlur($radius)（第 ${index + 1}/${STEP_COUNT} 档）")
                 }.onFailure { HookRuntime.log("AOD_BLUR $where：applyBlur 失败 $it") }
             }, index * STEP_MS)

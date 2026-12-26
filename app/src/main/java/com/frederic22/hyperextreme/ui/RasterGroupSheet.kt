@@ -58,8 +58,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -205,6 +203,7 @@ private const val SHEET_BADGE_INSET = 0.25f
  */
 @Composable
 internal fun RasterGroupSheet(
+    dynamicCards: Boolean,
     show: Boolean,
     group: RasterGroup?,
     onDismiss: () -> Unit,
@@ -927,27 +926,17 @@ internal fun RasterGroupSheet(
         // 同页的 Alive 浮页没有 header 内玻璃控件，仍跟默认 false。
         progressiveBlur = true,
         title = if (group == null) stringResource(R.string.raster_new) else stringResource(R.string.raster_edit),
-        // **横向 12dp**（2026-11-28 用户定）：这是 rc01 的默认值。
-        // 之前恢复成 24dp 是为了拿回 beta01 的观感，现在改成「12 + 各处自补 12」：
-        //
-        // - pager 两页各 `padding(horizontal = 12.dp)` ⇒ 卡片/视频卡距屏边仍是 24
-        // - TabRow、标题栏两颗按钮同样各补 12 ⇒ 视觉位置一个像素都没动
-        // - 唯一的变化：**两页之间多出 24dp**（图片页右 12 + 视频页左 12）
-        //
-        // 为什么不用 `pageSpacing`：它是单边的（停靠时一侧空 24、另一侧贴边），
-        // 而这样补出来的是对称间距，停在哪一页两边都是 24。
-        insideMargin = DpSize(12.dp, 0.dp),
-        // 两颗按钮各补 12：`insideMargin` 从 24 降到 12 后，靠这里把圆心推回原位
-        // （标题是居中的，不受影响；见 `TitleAndActionsRow` 的 CenterStart/CenterEnd/Center）。
+        // 分页视口覆盖浮页全宽，静止时的留白由标题、切换条和每一页分别提供。
+        insideMargin = DpSize(0.dp, 0.dp),
         startAction = {
-            Box(Modifier.padding(start = 12.dp)) {
+            Box(Modifier.padding(start = 24.dp)) {
                 IconButton(onClick = { haptic(); requestClose() }) {
                     SheetActionIcon(SheetIconKind.Close, stringResource(R.string.close))
                 }
             }
         },
         endAction = {
-            Box(Modifier.padding(end = 12.dp)) {
+            Box(Modifier.padding(end = 24.dp)) {
                 IconButton(onClick = {
                 haptic()
                 if (RasterMode.entries[modePager.currentPage] == RasterMode.Video) {
@@ -992,9 +981,7 @@ internal fun RasterGroupSheet(
                     scope.launch { modePager.springAnimateToPage(it) }
                 },
                 backdrop = LocalPageBackdrop.current,
-                // 横向 12：`insideMargin` 从 24 改成 12 后，靠这里补回原位（2026-11-28）。
-                // 纵向的 12 是卡片流到 tabrow 的间距（用户 2026-11-28 定）。
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 0.dp)
+                modifier = Modifier.padding(horizontal = 24.dp)
                     .padding(bottom = 12.dp),
             )
         },
@@ -1067,13 +1054,6 @@ internal fun RasterGroupSheet(
             pager = modePager,
             hImage = hImage,
             hVideo = hVideo,
-            // 只收紧换页绘制边界，保留两页各 12dp 的内边距及原翻页距离。
-            modifier = Modifier.drawWithContent {
-                val inset = 12.dp.roundToPx().toFloat()
-                clipRect(left = inset, right = size.width - inset) {
-                    this@drawWithContent.drawContent()
-                }
-            },
         ) {
             HorizontalPager(
                 state = modePager,
@@ -1087,10 +1067,7 @@ internal fun RasterGroupSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        // 每页左右各 12：配合 `insideMargin = 12`，内容距屏边仍是 24，
-                        // 而相邻两页之间空出 12 + 12 = 24（2026-11-28 用户定）。
-                        // 顺序要在 `onSizeChanged` 之前 —— 测到的是缩进后的尺寸，高度不受影响。
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 24.dp)
                         .onSizeChanged {
                             if (page == 0) hImage = it.height else hVideo = it.height
                         },
@@ -1449,15 +1426,16 @@ internal fun RasterGroupSheet(
                 .fillMaxWidth()
                 .padding(top = 12.dp),
             enabled = idle && selectedName != null,
+            colors = top.yukonga.miuix.kmp.glass.GlassDialogButtonDefaults
+                .buttonColors(GlassDialogButtonRole.Primary).fadeEnabled(idle && selectedName != null),
             role = GlassDialogButtonRole.Primary,
         ) {
-            Text(
+            FadingActionText(
                 text = when {
                     maskBusy -> stringResource(R.string.processing)
                     selHasSubject -> stringResource(R.string.change_selected)
                     else -> stringResource(R.string.import_selected)
                 },
-                style = MiuixTheme.textStyles.button,
             )
         }
 
@@ -1501,7 +1479,14 @@ internal fun RasterGroupSheet(
                         }   // ← 图片页 Column 到此
                     } else {
                         // 视频页：单卡 + 一行按钮，靠 pager 的高度插值自然贴底。
+                        val previewUri = videoName?.let { name ->
+                            working?.let { Uri.fromFile(java.io.File(it.dir, name)) }
+                        }
+                        val previews = rememberVideoCards(
+                            show && dynamicCards && modePager.settledPage == 1 && !busy && !optimizing, previewUri,
+                        )
                         VideoModePage(
+                            videoPreview = previews.firstOrNull(),
                             cover = videoName?.let { working?.coverFileOf(it) },
                             slotW = slotW,
                             slotH = slotH,
@@ -1584,13 +1569,9 @@ private fun DepthButton(
         colors = ButtonDefaults.buttonColors(
             color = rememberGlassCardSurface(),
             contentColor = tint,
-        ),
+        ).fadeEnabled(enabled),
     ) {
-        Text(
-            text = if (running) stringResource(R.string.processing) else text,
-            style = MiuixTheme.textStyles.button,
-            maxLines = 1,
-        )
+        FadingActionText(if (running) stringResource(R.string.processing) else text, maxLines = 1)
     }
 }
 
@@ -1624,6 +1605,7 @@ private fun SlotCard(
      * 视频卡显式传 `file != null`：单卡没有"选中"这个动作，但必须删得掉（2026-11-28 用户定）。
      */
     removeVisible: Boolean = selected,
+    videoPreview: VideoCardPreview? = null,
 ) {
     // 分批出图：还没轮到就传 null 进 `rememberCover` —— 里面是 `produceState(key)`，
     // key 从空串变文件路径时会重启解码；所以从"底色"到"出图"不需要额外状态。
@@ -1680,6 +1662,7 @@ private fun SlotCard(
                         .clickable(onClick = onClick),
                 ) {
                     CardImage(bmp, Modifier.fillMaxSize())
+                    if (bmp === cover) VideoCardLayer(videoPreview)
                 }
             }
         }
@@ -1789,6 +1772,7 @@ private fun SheetActionIcon(kind: SheetIconKind, contentDescription: String) {
  */
 @Composable
 private fun VideoModePage(
+    videoPreview: VideoCardPreview?,
     cover: java.io.File?,
     slotW: Dp,
     slotH: Dp,
@@ -1831,6 +1815,7 @@ private fun VideoModePage(
             } else {
                 SlotCard(
                     file = cover,
+                    videoPreview = videoPreview,
                     slotW = slotW,
                     slotH = slotH,
                     radius = radius,

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(spatial_fill LANGUAGES C)
+project(spatial_fill LANGUAGES C CXX)
 
 # 编译口径：仅 arm64-v8a；16KB 页对齐。
 
@@ -19,3 +19,7 @@ target_compile_options(spatial_fill PRIVATE
     -fvisibility=hidden)
 target_link_options(spatial_fill PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(spatial_fill PRIVATE log)
+
+add_library(depth_alpha SHARED depth_alpha.cpp)
+target_compile_options(depth_alpha PRIVATE -O3 -Wall -Wextra -fvisibility=hidden)
+target_link_options(depth_alpha PRIVATE -Wl,-z,max-page-size=16384)
